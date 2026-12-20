@@ -360,6 +360,16 @@ systemctl enable ssb-ap-addr ssb-firewall ssb-ap-rotate ssb-webserver ssb-senseh
 systemctl enable hostapd@wlan1 hostapd@wlan2
 
 echo -e "${CYAN}[6/7] Configuring the desktop kiosk...${NC}"
+chmod +x "$INSTALL_DIR/scripts/start-kiosk.sh"
+
+# Current Raspberry Pi OS boots labwc. That session ignores LXDE autostart.
+LABWC_DIR="$DESKTOP_HOME/.config/labwc"
+mkdir -p "$LABWC_DIR"
+cat > "$LABWC_DIR/autostart" << 'EOF'
+/opt/ssb-wifi-kiosk/scripts/start-kiosk.sh &
+EOF
+
+# Keep the old X11 path in case the desktop is switched back to LXDE.
 AUTOSTART_DIR="$DESKTOP_HOME/.config/lxsession/LXDE-pi"
 mkdir -p "$AUTOSTART_DIR"
 cat > "$AUTOSTART_DIR/autostart" << 'EOF'
@@ -373,44 +383,9 @@ cat > "$AUTOSTART_DIR/autostart" << 'EOF'
 EOF
 chown -R "$DESKTOP_USER:$DESKTOP_USER" "$DESKTOP_HOME/.config"
 
-cat > "$INSTALL_DIR/scripts/start-kiosk.sh" << 'EOF'
-#!/bin/bash
-LOG_FILE="/tmp/ssb-kiosk.log"
-exec > "$LOG_FILE" 2>&1
-echo "Starting SSB Kiosk at $(date)"
-
-for i in {1..60}; do
-    if curl -s http://localhost:8080/health > /dev/null 2>&1; then
-        echo "Web server ready after $i seconds"
-        break
-    fi
-    sleep 1
-done
-
-sleep 2
-exec chromium \
-    --kiosk \
-    --noerrdialogs \
-    --disable-infobars \
-    --disable-session-crashed-bubble \
-    --disable-restore-session-state \
-    --disable-features=TranslateUI \
-    --disable-pinch \
-    --overscroll-history-navigation=0 \
-    --incognito \
-    --check-for-update-interval=31536000 \
-    --disable-component-update \
-    --disable-background-networking \
-    --disable-sync \
-    --no-first-run \
-    --start-fullscreen \
-    --window-position=0,0 \
-    http://localhost:8080
-EOF
-chmod +x "$INSTALL_DIR/scripts/start-kiosk.sh"
-
 if command -v raspi-config >/dev/null 2>&1; then
     raspi-config nonint do_boot_behaviour B4 2>/dev/null || true
+    raspi-config nonint do_blanking 1 2>/dev/null || true
 elif [ -f /etc/lightdm/lightdm.conf ]; then
     sed -i "s/^#\\?autologin-user=.*/autologin-user=$DESKTOP_USER/" /etc/lightdm/lightdm.conf
 fi
