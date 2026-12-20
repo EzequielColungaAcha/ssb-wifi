@@ -50,10 +50,11 @@
           />
           <div class="burger-caption">
             <h2 id="burger-name">Americana</h2>
-            <p id="burger-desc">
-              Pan de papa con doble carne smash, cada carne lleva 2 fetas de
-              queso cheddar, tomate, lechuga y salsa thousand island.
-            </p>
+            <ul id="burger-ingredients">
+              <li>Tomate</li>
+              <li>Lechuga</li>
+              <li>Salsa Thousand Island</li>
+            </ul>
             <div class="burger-dots" id="burger-dots" aria-hidden="true"></div>
           </div>
         </div>
@@ -206,7 +207,7 @@
         const stage = document.getElementById('burger-stage');
         const photo = document.getElementById('burger-photo');
         const nameEl = document.getElementById('burger-name');
-        const descEl = document.getElementById('burger-desc');
+        const ingredientsEl = document.getElementById('burger-ingredients');
         const dotsEl = document.getElementById('burger-dots');
         let index = 0;
         let fading = false;
@@ -230,7 +231,12 @@
           photo.src = burger.image;
           photo.alt = burger.name;
           nameEl.textContent = burger.name;
-          descEl.textContent = burger.description;
+          ingredientsEl.replaceChildren();
+          (burger.ingredients || []).forEach((item) => {
+            const li = document.createElement('li');
+            li.textContent = item;
+            ingredientsEl.appendChild(li);
+          });
           index = nextIndex;
           renderDots();
         }

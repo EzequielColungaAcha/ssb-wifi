@@ -44,32 +44,27 @@ const KIOSK_CONFIG = {
       {
         name: 'Americana',
         image: '/static/assets/Americana.png',
-        description:
-          'Pan de papa con doble carne smash, cada carne lleva 2 fetas de queso cheddar, tomate, lechuga y salsa thousand island.',
+        ingredients: ['Tomate', 'Lechuga', 'Salsa Thousand Island'],
       },
       {
         name: 'Bacon Jam',
         image: '/static/assets/Bacon-Jam.png',
-        description:
-          'Pan de papa con doble carne smash, cada carne lleva 2 fetas de queso cheddar, bacon jam (reducción de panceta, cebolla, miel, azúcar, café) y salsa thousand island.',
+        ingredients: ['Mermelada de panceta', 'Salsa Thousand Island'],
       },
       {
         name: 'Clásica',
         image: '/static/assets/Clasica.png',
-        description:
-          'Pan de papa con doble carne smash, cada carne lleva 2 fetas de queso cheddar.',
+        ingredients: ['Pan de papa', 'Doble carne smash', 'Cheddar x4'],
       },
       {
         name: 'Oklahoma',
         image: '/static/assets/Oklahoma.png',
-        description:
-          'Pan de papa con doble carne smash, cada carne lleva 2 fetas de queso cheddar, cebolla grillada que se hace a la plancha junto con la carne.',
+        ingredients: ['Cebolla grillada'],
       },
       {
         name: 'Palta',
         image: '/static/assets/Palta.png',
-        description:
-          'Pan de papa con doble carne smash, cada carne lleva 2 fetas de queso cheddar, palta (palta con ajo y albahaca) y un huevo.',
+        ingredients: ['Palta con ajo y albahaca', 'Huevo'],
       },
     ],
     // Optional: custom background
