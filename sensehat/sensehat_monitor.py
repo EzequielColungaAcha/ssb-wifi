@@ -4,18 +4,15 @@ SSB WiFi Kiosk - Sense HAT Monitor
 
 Monitors network status and displays on Sense HAT LEDs.
 
-Single AP Mode (default):
-- Full 8x8 display shows status of wlan0
-- GREEN: Internet reachable, AP ready
-- YELLOW/ORANGE: Rotation in progress
-- RED: No internet connectivity
+The matrix shows the alternating access points, not the uplink:
 
-Dual AP Mode:
-- Display split vertically: left half (cols 0-3) = wlan0, right half (cols 4-7) = wlan1
-- Each half shows "0" or "1" label at top
-- When AP has <= 60 seconds remaining, that half blinks slowly
+- Left half: active radio (the one on the QR). Steady green, digit 1 or 2.
+- Right half: expiring radio (previous SSID, still up). Amber and blinking.
+- The right half stays off until the first handoff has created an expiring AP.
+- Full red when the wlan0 uplink cannot reach the internet.
+- Yellow on the half whose hostapd is restarting.
 
-Joystick middle-click triggers immediate credential rotation.
+Joystick middle-click asks for one coordinated handoff.
 
 Author: SSB WiFi Kiosk Project
 License: MIT
@@ -30,7 +27,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Optional
 
 # Try to import sense_hat
 try:
@@ -49,7 +46,7 @@ DEFAULT_CONFIG = {
     "internet_check_host": "1.1.1.1",
     "internet_check_interval_sec": 5,
     "manual_rotation_cooldown_sec": 30,
-    "dual_ap_mode": False,
+    "wan_interface": "wlan0",
     "led_blink_threshold_sec": 60,
 }
 
@@ -77,6 +74,13 @@ DIGIT_PATTERNS = {
         [1, 1, 0],
         [0, 1, 0],
         [0, 1, 0],
+        [1, 1, 1],
+    ],
+    2: [
+        [1, 1, 1],
+        [0, 0, 1],
+        [1, 1, 1],
+        [1, 0, 0],
         [1, 1, 1],
     ],
 }
@@ -159,14 +163,13 @@ class SenseHatMonitor:
     def __init__(self):
         self.config = self._load_config()
         self.running = True
-        self.last_rotation_trigger: Dict[str, float] = {}
+        self.last_rotation_trigger = 0.0
         
-        # Blinking state
+        # Blinking state for the expiring half
         self.blink_state = True
         self.last_blink_toggle = time.time()
-        
-        # For dual AP mode: track which interface was last rotated (alternate on each press)
-        self.last_rotated_interface = "wlan1"  # Start with wlan1 so first press rotates wlan0
+        self._internet_ok = False
+        self._internet_checked = 0.0
         
         # Initialize Sense HAT
         if SENSE_HAT_AVAILABLE:
@@ -203,17 +206,25 @@ class SenseHatMonitor:
         self.running = False
     
     def check_internet(self) -> bool:
-        """Check internet connectivity"""
+        """Ping through the uplink so Ethernet cannot hide a dead Wi-Fi WAN."""
+        now = time.time()
+        interval = self.config.get("internet_check_interval_sec", 5)
+        if now - self._internet_checked < interval:
+            return self._internet_ok
+
+        self._internet_checked = now
         host = self.config.get("internet_check_host", "1.1.1.1")
+        wan = self.config.get("wan_interface", "wlan0")
         try:
             result = subprocess.run(
-                ["ping", "-c", "1", "-W", "2", host],
+                ["ping", "-I", wan, "-c", "1", "-W", "2", host],
                 capture_output=True,
                 timeout=5
             )
-            return result.returncode == 0
+            self._internet_ok = result.returncode == 0
         except Exception:
-            return False
+            self._internet_ok = False
+        return self._internet_ok
     
     def get_interface_status(self, interface: str) -> Optional[dict]:
         """Get status for a specific interface"""
@@ -245,50 +256,21 @@ class SenseHatMonitor:
         
         return None
     
-    def get_active_interfaces(self) -> list:
-        """Get list of active AP interfaces"""
-        interfaces = []
-        
-        # Check for interface-specific status files
-        for f in RUN_DIR.glob("status-wlan*.json"):
-            interface = f.stem.replace("status-", "")
-            status = self.get_interface_status(interface)
-            if status and status.get("enabled", True) and status.get("state") != "disabled":
-                interfaces.append(interface)
-        
-        # Fallback for single AP mode
-        if not interfaces:
-            legacy_status = RUN_DIR / "status.json"
-            if legacy_status.exists():
-                interfaces = ["wlan0"]
-        
-        return sorted(interfaces)
-    
-    def is_dual_mode(self) -> bool:
-        """Check if running in dual AP mode"""
-        interfaces = self.get_active_interfaces()
-        return len(interfaces) >= 2 or self.config.get("dual_ap_mode", False)
-    
-    def should_blink(self, status: dict) -> bool:
-        """Check if interface should blink (expiring soon)"""
-        threshold = self.config.get("led_blink_threshold_sec", 60)
-        time_remaining = status.get("time_remaining", 999)
-        return time_remaining <= threshold and time_remaining > 0
-    
-    def get_status_color(self, status: dict, has_internet: bool) -> tuple:
-        """Get color based on status"""
-        state = status.get("state", "unknown")
-        
-        if state == "rotating":
-            return COLOR_YELLOW
-        elif state == "error":
-            return COLOR_RED
-        elif state == "disabled":
-            return COLOR_OFF
-        elif not has_internet:
-            return COLOR_RED
-        else:
-            return COLOR_GREEN
+    def get_rotation_state(self) -> dict:
+        state_file = RUN_DIR / "rotation-state.json"
+        if not state_file.exists():
+            return {}
+        try:
+            with open(state_file, "r") as f:
+                return json.load(f)
+        except Exception as e:
+            logger.error(f"Failed to read rotation state: {e}")
+            return {}
+
+    def iface_digit(self, interface: Optional[str]) -> int:
+        if interface and interface[-1:].isdigit():
+            return int(interface[-1])
+        return 0
     
     def draw_digit(self, pixels: list, digit: int, start_col: int, color: tuple):
         """Draw a digit pattern on the LED matrix"""
@@ -318,14 +300,6 @@ class SenseHatMonitor:
                 idx = row * 8 + col
                 pixels[idx] = color
     
-    def draw_full_display(self, pixels: list, status: dict, color: tuple, show: bool):
-        """Draw full 8x8 display for single AP mode"""
-        if not show:
-            return
-        
-        for i in range(64):
-            pixels[i] = color
-    
     def update_blink_state(self):
         """Update blink toggle (0.5s interval)"""
         now = time.time()
@@ -333,75 +307,73 @@ class SenseHatMonitor:
             self.blink_state = not self.blink_state
             self.last_blink_toggle = now
     
-    def update_display(self):
-        """Main display update"""
-        self.update_blink_state()
-        has_internet = self.check_internet()
-        
-        pixels = [COLOR_OFF] * 64
-        
-        if self.is_dual_mode():
-            # Dual AP mode - split display
-            
-            # Left half - wlan0
-            status0 = self.get_interface_status("wlan0")
-            if status0 and status0.get("state") != "disabled":
-                color0 = self.get_status_color(status0, has_internet)
-                should_blink0 = self.should_blink(status0)
-                show0 = not should_blink0 or self.blink_state
-                self.draw_half(pixels, 0, status0, 0, color0, show0)
-            
-            # Right half - wlan1
-            status1 = self.get_interface_status("wlan1")
-            if status1 and status1.get("state") != "disabled":
-                color1 = self.get_status_color(status1, has_internet)
-                should_blink1 = self.should_blink(status1)
-                show1 = not should_blink1 or self.blink_state
-                self.draw_half(pixels, 4, status1, 1, color1, show1)
-        
+    def _paint_half(self, pixels: list, interface: Optional[str], start_col: int,
+                    ready_color: tuple, blink: bool):
+        if not interface:
+            return
+        status = self.get_interface_status(interface)
+        if not status:
+            return
+        state = status.get("state", "idle")
+        if state in ("disabled", "idle", "unknown"):
+            return
+        if state == "rotating":
+            color = COLOR_YELLOW
+            show = True
+        elif state == "error":
+            color = COLOR_RED
+            show = True
         else:
-            # Single AP mode - full display
-            status = self.get_interface_status("wlan0")
-            if status:
-                color = self.get_status_color(status, has_internet)
-                should_blink = self.should_blink(status)
-                show = not should_blink or self.blink_state
-                logger.debug(f"Single AP display: color={color}, blink={should_blink}, show={show}")
-                self.draw_full_display(pixels, status, color, show)
-            else:
-                # No status available - show based on internet only
-                logger.debug(f"No status file, falling back to internet check: {has_internet}")
-                if has_internet:
-                    self.draw_full_display(pixels, {}, COLOR_GREEN, True)
-                else:
-                    self.draw_full_display(pixels, {}, COLOR_RED, True)
-        
+            color = ready_color
+            show = (not blink) or self.blink_state
+        self.draw_half(pixels, start_col, status, self.iface_digit(interface), color, show)
+
+    def update_display(self):
+        """Left half is the active AP. Right half is the expiring AP."""
+        self.update_blink_state()
+
+        if not self.check_internet():
+            self.sense.set_pixels([COLOR_RED] * 64)
+            return
+
+        pixels = [COLOR_OFF] * 64
+        rotation = self.get_rotation_state()
+        active = rotation.get("active_interface")
+        expiring = rotation.get("expiring_interface")
+
+        self._paint_half(pixels, active, 0, COLOR_GREEN, blink=False)
+        self._paint_half(pixels, expiring, 4, COLOR_ORANGE, blink=True)
+
+        # The radio being restarted is not active yet. Show it on the right in yellow.
+        for status_path in RUN_DIR.glob("status-wlan*.json"):
+            interface = status_path.stem.replace("status-", "")
+            if interface == active or interface == "wlan0":
+                continue
+            status = self.get_interface_status(interface)
+            if status and status.get("state") == "rotating":
+                self.draw_half(
+                    pixels, 4, status, self.iface_digit(interface), COLOR_YELLOW, True
+                )
+
         self.sense.set_pixels(pixels)
     
-    def trigger_rotation(self, interface: str = "wlan0"):
-        """Trigger manual rotation for an interface"""
+    def trigger_rotation(self):
+        """Ask the daemon for one coordinated handoff."""
         now = time.time()
         cooldown = self.config.get("manual_rotation_cooldown_sec", 30)
-        last_trigger = self.last_rotation_trigger.get(interface, 0)
-        
-        if now - last_trigger < cooldown:
-            remaining = cooldown - (now - last_trigger)
-            logger.warning(f"Rotation cooldown for {interface}: {remaining:.0f}s")
+        if now - self.last_rotation_trigger < cooldown:
+            remaining = cooldown - (now - self.last_rotation_trigger)
+            logger.warning(f"Handoff cooldown: {remaining:.0f}s")
             self._blink_error()
             return False
-        
+
         try:
-            # Ensure RUN_DIR exists
             RUN_DIR.mkdir(parents=True, exist_ok=True)
-            
-            trigger_file = RUN_DIR / f"trigger-rotate-{interface}"
+            trigger_file = RUN_DIR / "trigger-rotate"
             trigger_file.touch()
-            
-            # Make file readable by ap_rotate service
             os.chmod(trigger_file, 0o644)
-            
-            self.last_rotation_trigger[interface] = now
-            logger.info(f"Manual rotation triggered for {interface}: created {trigger_file}")
+            self.last_rotation_trigger = now
+            logger.info(f"Manual handoff requested: {trigger_file}")
             self._blink_confirm()
             return True
         except PermissionError as e:
@@ -409,7 +381,7 @@ class SenseHatMonitor:
             self._blink_error()
             return False
         except Exception as e:
-            logger.error(f"Failed to trigger rotation: {e}")
+            logger.error(f"Failed to trigger handoff: {e}")
             self._blink_error()
             return False
     
@@ -452,27 +424,14 @@ class SenseHatMonitor:
         logger.info("Joystick thread stopped")
     
     def handle_joystick_press(self):
-        """Handle joystick middle button press"""
+        """Middle click performs one handoff of the advertised network."""
         logger.info("Joystick middle button pressed")
-        
-        if self.is_dual_mode():
-            # Alternate between interfaces on each press
-            if self.last_rotated_interface == "wlan0":
-                interface = "wlan1"
-            else:
-                interface = "wlan0"
-            
-            logger.info(f"Dual mode: rotating {interface}")
-            if self.trigger_rotation(interface):
-                self.last_rotated_interface = interface
-        else:
-            # Single AP mode - always rotate wlan0
-            self.trigger_rotation("wlan0")
+        self.trigger_rotation()
     
     def run(self):
         """Main loop"""
         logger.info("Sense HAT Monitor starting...")
-        logger.info(f"Dual AP mode: {self.is_dual_mode()}")
+        logger.info(f"Uplink interface: {self.config.get('wan_interface', 'wlan0')}")
         
         # Initial display
         self.sense.set_pixels([COLOR_YELLOW] * 64)

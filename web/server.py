@@ -3,13 +3,12 @@
 SSB WiFi Kiosk - Web Server
 
 Lightweight Flask server for the kiosk display.
-Serves the 4-quadrant UI and provides status API.
-Supports both single AP and dual AP modes.
+Serves the 4-quadrant UI and one QR code for the active access point.
 
 Endpoints:
     GET /           - Main kiosk page
-    GET /status     - JSON status for AJAX polling (all interfaces)
-    GET /status/<interface> - JSON status for specific interface
+    GET /status     - JSON status for the active network and both radios
+    GET /status/<interface> - JSON status for wlan1 or wlan2
     GET /static/*   - Static files (QR, CSS, JS, images)
 
 Author: SSB WiFi Kiosk Project
@@ -21,8 +20,6 @@ import os
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
-
 from flask import Flask, jsonify, render_template, send_from_directory
 
 # Configuration
@@ -47,7 +44,8 @@ def load_config() -> dict:
     default_config = {
         "web_port": 8080,
         "rotation_interval_sec": 300,
-        "dual_ap_mode": False,
+        "wan_interface": "wlan0",
+        "ap_interfaces": ["wlan1", "wlan2"],
     }
     
     if os.path.exists(CONFIG_PATH):
@@ -66,6 +64,7 @@ def get_interface_status(interface: str) -> dict:
     default_status = {
         "interface": interface,
         "enabled": False,
+        "role": "idle",
         "state": "unknown",
         "ssid": "",
         "created_at": 0,
@@ -76,12 +75,7 @@ def get_interface_status(interface: str) -> dict:
         "last_error": None
     }
     
-    # Try interface-specific status file first
     status_file = RUN_DIR / f"status-{interface}.json"
-    
-    # Fallback to legacy status file for backward compatibility
-    if not status_file.exists() and interface == "wlan0":
-        status_file = RUN_DIR / "status.json"
     
     try:
         if status_file.exists():
@@ -113,68 +107,66 @@ def get_interface_status(interface: str) -> dict:
     return default_status
 
 
-def get_active_interfaces() -> List[str]:
-    """Get list of active AP interfaces"""
-    interfaces = []
-    
-    # Check for interface-specific status files
-    for f in RUN_DIR.glob("status-wlan*.json"):
-        interface = f.stem.replace("status-", "")
-        status = get_interface_status(interface)
-        if status.get("enabled", False) and status.get("state") != "disabled":
-            interfaces.append(interface)
-    
-    # Fallback for single AP mode
-    if not interfaces:
-        legacy_status = RUN_DIR / "status.json"
-        if legacy_status.exists():
-            interfaces = ["wlan0"]
-    
-    return sorted(interfaces)
+def get_rotation_state() -> dict:
+    """Which radio is advertised, and which one is the previous network."""
+    state_file = RUN_DIR / "rotation-state.json"
+    default = {
+        "active_interface": None,
+        "expiring_interface": None,
+        "next_handoff_at": 0,
+    }
+    try:
+        if state_file.exists():
+            with open(state_file, "r") as f:
+                default.update(json.load(f))
+    except Exception as e:
+        print(f"Warning: Failed to read rotation state: {e}")
+    return default
 
 
 def get_all_status() -> dict:
-    """Get combined status for all interfaces"""
+    """Status for the kiosk. Top-level fields describe the active network only."""
     config = load_config()
-    interfaces = get_active_interfaces()
-    dual_mode = len(interfaces) >= 2 or config.get("dual_ap_mode", False)
-    
+    rotation = get_rotation_state()
+    ap_interfaces = config.get("ap_interfaces", ["wlan1", "wlan2"])
+    qr_path = STATIC_DIR / "qr.png"
+    qr_mtime = int(qr_path.stat().st_mtime) if qr_path.exists() else 0
+
     result = {
-        "dual_ap_mode": dual_mode,
+        "wan_interface": config.get("wan_interface", "wlan0"),
+        "active_interface": rotation.get("active_interface"),
+        "expiring_interface": rotation.get("expiring_interface"),
+        "next_handoff_at": rotation.get("next_handoff_at", 0),
         "interfaces": {},
-        "active_interfaces": interfaces,
+        "qr_mtime": qr_mtime,
     }
-    
-    for interface in ["wlan0", "wlan1"]:
+
+    for interface in ap_interfaces:
         status = get_interface_status(interface)
-        
-        # Add QR mtime for cache busting
-        qr_path = STATIC_DIR / f"qr-{interface}.png"
-        if not qr_path.exists() and interface == "wlan0":
-            qr_path = STATIC_DIR / "qr.png"
-        
-        if qr_path.exists():
-            status["qr_mtime"] = int(qr_path.stat().st_mtime)
-            status["qr_url"] = f"/static/qr-{interface}.png"
+        if status.get("role") == "active":
+            status["qr_mtime"] = qr_mtime
+            status["qr_url"] = "/static/qr.png"
         else:
             status["qr_mtime"] = 0
-            status["qr_url"] = "/static/qr.png"
-        
+            status["qr_url"] = ""
         result["interfaces"][interface] = status
-    
-    # For backward compatibility, include top-level fields from wlan0
-    if "wlan0" in result["interfaces"]:
-        wlan0 = result["interfaces"]["wlan0"]
-        result.update({
-            "state": wlan0.get("state", "unknown"),
-            "ssid": wlan0.get("ssid", ""),
-            "created_at": wlan0.get("created_at", 0),
-            "expires_at": wlan0.get("expires_at", 0),
-            "time_remaining": wlan0.get("time_remaining", 0),
-            "client_count": wlan0.get("client_count", 0),
-            "qr_mtime": wlan0.get("qr_mtime", 0),
-        })
-    
+
+    active_name = rotation.get("active_interface")
+    active = result["interfaces"].get(active_name, {})
+    threshold = config.get("client_threshold", 5)
+    client_count = active.get("client_count", 0)
+    result.update({
+        "state": active.get("state", "unknown"),
+        "ssid": active.get("ssid", ""),
+        "created_at": active.get("created_at", 0),
+        "expires_at": active.get("expires_at", 0),
+        "time_remaining": active.get("time_remaining", 0),
+        "client_count": client_count,
+        "client_threshold": threshold,
+        "slots_remaining": max(0, threshold - client_count),
+        "role": active.get("role", ""),
+        "expiring_until": rotation.get("expiring_until", 0),
+    })
     return result
 
 
@@ -186,11 +178,10 @@ def index():
     
     return render_template(
         'index.html',
-        dual_ap_mode=status.get("dual_ap_mode", False),
         ssid=status.get("ssid", ""),
         state=status.get("state", "unknown"),
-        time_remaining=status.get("time_remaining", 0),
         client_count=status.get("client_count", 0),
+        slots_remaining=status.get("slots_remaining", config.get("client_threshold", 5)),
         rotation_interval=config.get("rotation_interval_sec", 300)
     )
 
@@ -204,17 +195,13 @@ def status():
 @app.route('/status/<interface>')
 def status_interface(interface: str):
     """Return JSON status for specific interface"""
-    if interface not in ["wlan0", "wlan1"]:
+    allowed = load_config().get("ap_interfaces", ["wlan1", "wlan2"])
+    if interface not in allowed:
         return jsonify({"error": "Invalid interface"}), 400
     
     status = get_interface_status(interface)
-    
-    # Add QR mtime
-    qr_path = STATIC_DIR / f"qr-{interface}.png"
-    if not qr_path.exists() and interface == "wlan0":
-        qr_path = STATIC_DIR / "qr.png"
-    
-    if qr_path.exists():
+    qr_path = STATIC_DIR / "qr.png"
+    if status.get("role") == "active" and qr_path.exists():
         status["qr_mtime"] = int(qr_path.stat().st_mtime)
     else:
         status["qr_mtime"] = 0
@@ -224,25 +211,8 @@ def status_interface(interface: str):
 
 @app.route('/static/qr.png')
 def serve_qr():
-    """Serve main QR code (wlan0) with no-cache headers"""
+    """Serve the active network QR code with no-cache headers."""
     response = send_from_directory(str(STATIC_DIR), 'qr.png')
-    response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
-    response.headers['Pragma'] = 'no-cache'
-    response.headers['Expires'] = '0'
-    return response
-
-
-@app.route('/static/qr-<interface>.png')
-def serve_qr_interface(interface: str):
-    """Serve interface-specific QR code with no-cache headers"""
-    filename = f'qr-{interface}.png'
-    qr_path = STATIC_DIR / filename
-    
-    # Fallback to main qr.png for wlan0 if interface-specific doesn't exist
-    if not qr_path.exists() and interface == "wlan0":
-        filename = 'qr.png'
-    
-    response = send_from_directory(str(STATIC_DIR), filename)
     response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
     response.headers['Pragma'] = 'no-cache'
     response.headers['Expires'] = '0'
@@ -255,7 +225,7 @@ def health():
     return jsonify({
         "status": "ok",
         "timestamp": time.time(),
-        "interfaces": get_active_interfaces()
+        "active_interface": get_rotation_state().get("active_interface")
     })
 
 
@@ -274,7 +244,7 @@ def main():
     port = config.get("web_port", 8080)
     
     print(f"SSB WiFi Kiosk Web Server starting on port {port}")
-    print(f"Dual AP mode: {config.get('dual_ap_mode', False)}")
+    print(f"Access points: {config.get('ap_interfaces', ['wlan1', 'wlan2'])}")
     print(f"Static files: {STATIC_DIR}")
     print(f"Templates: {TEMPLATE_DIR}")
     

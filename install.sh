@@ -1,19 +1,17 @@
 #!/bin/bash
 # =========================================================
 #  SSB WiFi Kiosk - Installer
-#  
-#  Installs and configures the rotating WiFi AP kiosk system
-#  on Raspberry Pi 3 with Raspbian Lite (Trixie)
-#  
-#  Supports single AP (wlan0) and dual AP (wlan0 + wlan1) modes
-#  
+#
+#  Raspberry Pi 3. The onboard radio is the Wi-Fi uplink.
+#  Two USB adapters are access points that alternate one
+#  advertised network.
+#
 #  Usage: sudo ./install.sh
-#         sudo ./install.sh --dual    # Enable dual AP mode
+#  Noninteractive uplink: SSB_UPLINK_SSID and SSB_UPLINK_PSK
 # =========================================================
 
 set -e
 
-# Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -22,369 +20,348 @@ CYAN='\033[0;36m'
 BOLD='\033[1m'
 NC='\033[0m'
 
-# Installation directory
 INSTALL_DIR="/opt/ssb-wifi-kiosk"
 CONFIG_DIR="/etc/ssb-ap"
 RUN_DIR="/var/run/ssb-ap"
 LOG_DIR="/var/log/ssb-ap"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Kiosk user
-KIOSK_USER="kiosk"
-
-# Check for dual AP mode flag
-DUAL_AP_MODE=false
-if [ "$1" = "--dual" ]; then
-    DUAL_AP_MODE=true
+if [ "${1:-}" = "--dual" ]; then
+    echo "Alternating USB access points are the only setup. Ignoring --dual."
 fi
 
 echo -e "${GREEN}"
 cat << "EOF"
 ╔═══════════════════════════════════════════════════════════════════╗
-║                                                                   ║
-║   📶  SSB WiFi Kiosk - Installer                                 ║
-║       Rotating WiFi AP with QR Display                           ║
-║                                                                   ║
-║   For Raspberry Pi 3 + Sense HAT                                 ║
-║   Supports Single and Dual AP Modes                              ║
-║                                                                   ║
+║   SSB WiFi Kiosk                                                  ║
+║   Onboard Wi-Fi uplink, two alternating USB access points        ║
+║   Raspberry Pi 3 + Sense HAT                                      ║
 ╚═══════════════════════════════════════════════════════════════════╝
 EOF
 echo -e "${NC}"
 
-# ===== VERIFICATION =====
-echo -e "${CYAN}[1/11] Verifying requirements...${NC}"
-
-# Check root
 if [ "$EUID" -ne 0 ]; then
-    echo -e "${RED}❌ Error: This script must run as root${NC}"
-    echo "   Usage: sudo ./install.sh"
-    echo "   For dual AP: sudo ./install.sh --dual"
+    echo -e "${RED}Run as root: sudo ./install.sh${NC}"
     exit 1
 fi
 
-# Check if Raspberry Pi
 if [ -f /proc/device-tree/model ]; then
-    MODEL=$(cat /proc/device-tree/model)
-    echo -e "${GREEN}✅ Device: ${MODEL}${NC}"
+    echo -e "${GREEN}Device: $(tr -d '\0' < /proc/device-tree/model)${NC}"
 else
-    echo -e "${YELLOW}⚠️  Not detected as Raspberry Pi, continuing anyway...${NC}"
+    echo -e "${YELLOW}This does not look like a Raspberry Pi. Continuing.${NC}"
 fi
 
-# Check for wlan interfaces
-echo -n "   Checking WiFi interfaces... "
-WLAN0_AVAILABLE=false
-WLAN1_AVAILABLE=false
-
-if ip link show wlan0 &>/dev/null; then
-    WLAN0_AVAILABLE=true
-    echo -n "wlan0 "
-fi
-
-if ip link show wlan1 &>/dev/null; then
-    WLAN1_AVAILABLE=true
-    echo -n "wlan1 "
-fi
-
-if [ "$WLAN0_AVAILABLE" = true ]; then
-    echo -e "${GREEN}OK${NC}"
-else
-    echo -e "${RED}FAILED${NC}"
-    echo -e "${RED}❌ wlan0 not found. WiFi interface required.${NC}"
-    exit 1
-fi
-
-# Auto-enable dual mode if wlan1 is present
-if [ "$WLAN1_AVAILABLE" = true ] && [ "$DUAL_AP_MODE" = false ]; then
-    echo -e "${YELLOW}   wlan1 detected. Enable dual AP mode? [y/N]: ${NC}"
-    read -r response
-    if [[ "$response" =~ ^[Yy]$ ]]; then
-        DUAL_AP_MODE=true
-    fi
-fi
-
-if [ "$DUAL_AP_MODE" = true ]; then
-    echo -e "${GREEN}   Dual AP mode: ENABLED${NC}"
-else
-    echo -e "${BLUE}   Single AP mode (wlan0 only)${NC}"
-fi
-
-# Check internet
-echo -n "   Checking internet connection... "
-if ping -c 1 8.8.8.8 &> /dev/null; then
-    echo -e "${GREEN}OK${NC}"
-else
-    echo -e "${RED}FAILED${NC}"
-    echo -e "${YELLOW}⚠️  No internet. Package installation may fail.${NC}"
-fi
-
-# ===== SYSTEM UPDATE =====
-echo ""
-echo -e "${CYAN}[2/11] Updating system packages...${NC}"
-
+echo -e "${CYAN}[1/7] Installing packages...${NC}"
 apt-get update -qq
-
-# ===== INSTALL DEPENDENCIES =====
-echo ""
-echo -e "${CYAN}[3/11] Installing dependencies...${NC}"
-
-# Core packages
 apt-get install -y -qq \
     hostapd \
     dnsmasq \
     iptables \
     iptables-persistent \
+    network-manager \
     python3 \
     python3-flask \
     python3-pip \
     python3-pil \
-    net-tools \
-    wireless-tools \
     iw \
-    rfkill
-
-# Install qrcode via apt if available, otherwise pip
-if apt-get install -y -qq python3-qrcode 2>/dev/null; then
-    echo "  - python3-qrcode installed via apt"
-else
-    pip3 install qrcode[pil] --break-system-packages 2>/dev/null || pip3 install qrcode[pil]
-    echo "  - qrcode installed via pip"
-fi
-
-# Sense HAT (may not be available on all systems)
-if apt-get install -y -qq sense-hat 2>/dev/null; then
-    echo "  - sense-hat installed"
-else
-    echo -e "${YELLOW}  - sense-hat not available (optional)${NC}"
-fi
-
-# Kiosk packages (Desktop OS already has X11)
-apt-get install -y -qq \
-    chromium \
-    unclutter \
-    fonts-dejavu \
+    ethtool \
+    rfkill \
+    wireless-tools \
+    net-tools \
     curl
 
-echo -e "${GREEN}✅ Dependencies installed${NC}"
-
-# ===== DETECT DESKTOP USER =====
-echo ""
-echo -e "${CYAN}[4/11] Detecting desktop user...${NC}"
-
-# Find the primary desktop user (usually 'pi' or the user who ran sudo)
-if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != "root" ]; then
-    DESKTOP_USER="$SUDO_USER"
-elif id "pi" &>/dev/null; then
-    DESKTOP_USER="pi"
-else
-    # Find first non-root user with a home directory
-    DESKTOP_USER=$(getent passwd | awk -F: '$3 >= 1000 && $3 < 65534 {print $1; exit}')
+if ! apt-get install -y -qq python3-qrcode 2>/dev/null; then
+    pip3 install "qrcode[pil]" --break-system-packages 2>/dev/null || pip3 install "qrcode[pil]"
 fi
 
+if apt-get install -y -qq sense-hat 2>/dev/null; then
+    echo "  sense-hat installed"
+else
+    echo -e "${YELLOW}  sense-hat not available (optional)${NC}"
+fi
+
+apt-get install -y -qq chromium unclutter fonts-dejavu
+
+echo -e "${CYAN}[2/7] Identifying radios...${NC}"
+
+perm_mac() {
+    local iface="$1"
+    local mac
+    mac=$(ethtool -P "$iface" 2>/dev/null | awk '/Permanent address:/ {print $3}')
+    if [ -z "$mac" ] || [ "$mac" = "00:00:00:00:00:00" ]; then
+        mac=$(cat "/sys/class/net/$iface/address")
+    fi
+    printf '%s\n' "$mac"
+}
+
+phy_of() {
+    iw dev "$1" info 2>/dev/null | awk '/wiphy/ {print "phy"$2; exit}'
+}
+
+supports_ap() {
+    local phy
+    phy=$(phy_of "$1")
+    [ -n "$phy" ] || return 1
+    iw phy "$phy" info 2>/dev/null | awk '
+        /Supported interface modes/,/Band / {
+            if ($1 == "*" && $2 == "AP") found = 1
+        }
+        END { exit found ? 0 : 1 }
+    '
+}
+
+supports_channel() {
+    local phy line
+    phy=$(phy_of "$1")
+    [ -n "$phy" ] || return 1
+    line=$(iw phy "$phy" info 2>/dev/null | grep "\[$2\]" | head -n 1 || true)
+    [ -n "$line" ] || return 1
+    case "$line" in
+        *disabled*) return 1 ;;
+    esac
+    return 0
+}
+
+ONBOARD=""
+USB_LIST=()
+for path in /sys/class/net/*; do
+    [ -d "$path/phy80211" ] || continue
+    name=$(basename "$path")
+    driver=""
+    if [ -L "$path/device/driver" ]; then
+        driver=$(basename "$(readlink -f "$path/device/driver")")
+    fi
+    devpath=$(readlink -f "$path/device" 2>/dev/null || true)
+    if [ "$driver" = "brcmfmac" ] || [[ "$devpath" == *"/mmc"* ]] || [[ "$devpath" == */sdio/* ]]; then
+        ONBOARD="$name"
+        echo "  onboard: $name ($driver)"
+    elif supports_ap "$name"; then
+        USB_LIST+=("$name")
+        echo "  usb ap:  $name ($driver)"
+    else
+        echo -e "${YELLOW}  ignoring $name ($driver): no AP mode${NC}"
+    fi
+done
+
+if [ -z "$ONBOARD" ]; then
+    echo -e "${RED}Onboard brcmfmac radio not found. wlan0 must be the Pi 3's built-in Wi-Fi.${NC}"
+    exit 1
+fi
+if [ "${#USB_LIST[@]}" -lt 2 ]; then
+    echo -e "${RED}Need two USB adapters that support AP mode. Found ${#USB_LIST[@]}.${NC}"
+    echo "Check with: iw phy"
+    exit 1
+fi
+if [ "${#USB_LIST[@]}" -gt 2 ]; then
+    echo -e "${YELLOW}More than two AP adapters are plugged in. Using the two lowest permanent MACs.${NC}"
+fi
+
+mapfile -t SORTED_USB < <(
+    for iface in "${USB_LIST[@]}"; do
+        printf '%s %s\n' "$(perm_mac "$iface")" "$iface"
+    done | sort | awk '{print $2}'
+)
+AP1_NOW="${SORTED_USB[0]}"
+AP2_NOW="${SORTED_USB[1]}"
+AP1_MAC=$(perm_mac "$AP1_NOW")
+AP2_MAC=$(perm_mac "$AP2_NOW")
+
+mkdir -p /etc/systemd/network
+cat > /etc/systemd/network/10-ssb-onboard.link << EOF
+[Match]
+Driver=brcmfmac
+
+[Link]
+Name=wlan0
+EOF
+cat > /etc/systemd/network/11-ssb-ap1.link << EOF
+[Match]
+PermanentMACAddress=$AP1_MAC
+
+[Link]
+Name=wlan1
+EOF
+cat > /etc/systemd/network/12-ssb-ap2.link << EOF
+[Match]
+PermanentMACAddress=$AP2_MAC
+
+[Link]
+Name=wlan2
+EOF
+echo "  pinned wlan0=onboard  wlan1=$AP1_MAC  wlan2=$AP2_MAC"
+
+COUNTRY="AR"
+if [ -f "$CONFIG_DIR/config.json" ]; then
+    COUNTRY=$(python3 -c "import json; print(json.load(open('$CONFIG_DIR/config.json')).get('country_code', 'AR'))" 2>/dev/null || echo "AR")
+fi
+iw reg set "$COUNTRY" 2>/dev/null || true
+sleep 1
+
+HW_MODE="a"
+CH1="36"
+CH2="149"
+HT='[HT40+][SHORT-GI-20][SHORT-GI-40]'
+if supports_channel "$AP1_NOW" 36 && supports_channel "$AP2_NOW" 149; then
+    echo -e "${GREEN}  5 GHz AP channels 36 and 149${NC}"
+else
+    HW_MODE="g"
+    CH1="1"
+    CH2="11"
+    HT='[SHORT-GI-20]'
+    echo -e "${YELLOW}  5 GHz AP channels are not available. Using 2.4 GHz channels 1 and 11.${NC}"
+    echo "  The onboard uplink is also 2.4 GHz, so keep the USB adapters apart from that antenna if you can."
+fi
+
+NAMES_OK=false
+if [ "$ONBOARD" = "wlan0" ] && [ "$AP1_NOW" = "wlan1" ] && [ "$AP2_NOW" = "wlan2" ]; then
+    NAMES_OK=true
+fi
+
+echo -e "${CYAN}[3/7] Installing application files...${NC}"
+
+if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+    DESKTOP_USER="$SUDO_USER"
+elif id pi >/dev/null 2>&1; then
+    DESKTOP_USER="pi"
+else
+    DESKTOP_USER=$(getent passwd | awk -F: '$3 >= 1000 && $3 < 65534 {print $1; exit}')
+fi
 if [ -z "$DESKTOP_USER" ]; then
-    echo -e "${RED}❌ Could not detect desktop user${NC}"
+    echo -e "${RED}Could not detect the desktop user${NC}"
+    exit 1
+fi
+DESKTOP_HOME="/home/$DESKTOP_USER"
+usermod -aG video,audio,input,tty "$DESKTOP_USER" || true
+
+mkdir -p "$INSTALL_DIR" "$CONFIG_DIR" "$RUN_DIR" "$LOG_DIR" "$INSTALL_DIR/web/static/assets"
+chmod 755 "$INSTALL_DIR"
+chmod 700 "$CONFIG_DIR" "$RUN_DIR" "$LOG_DIR"
+
+cp -r "$SCRIPT_DIR/ap" "$SCRIPT_DIR/qr" "$SCRIPT_DIR/web" "$SCRIPT_DIR/sensehat" "$SCRIPT_DIR/scripts" "$INSTALL_DIR/"
+if [ ! -f "$CONFIG_DIR/config.json" ]; then
+    cp "$SCRIPT_DIR/config/ssb-ap.json" "$CONFIG_DIR/config.json"
+fi
+chmod +x "$INSTALL_DIR/scripts/"*.sh "$INSTALL_DIR/scripts/ssb-show" \
+    "$INSTALL_DIR/ap/ap_rotate.py" "$INSTALL_DIR/qr/make_qr.py" \
+    "$INSTALL_DIR/web/server.py" "$INSTALL_DIR/sensehat/sensehat_monitor.py"
+ln -sf "$INSTALL_DIR/scripts/ssb-show" /usr/local/bin/ssb-show
+
+EXISTING_SSID=$(python3 -c "import json; print(json.load(open('$CONFIG_DIR/config.json')).get('uplink', {}).get('ssid', ''))" 2>/dev/null || true)
+EXISTING_PSK=$(python3 -c "import json; print(json.load(open('$CONFIG_DIR/config.json')).get('uplink', {}).get('psk', ''))" 2>/dev/null || true)
+
+if [ -n "${SSB_UPLINK_SSID:-}" ]; then
+    UPLINK_SSID="$SSB_UPLINK_SSID"
+    UPLINK_PSK="${SSB_UPLINK_PSK:-}"
+elif [ -n "$EXISTING_SSID" ] && [ -n "$EXISTING_PSK" ]; then
+    UPLINK_SSID="$EXISTING_SSID"
+    UPLINK_PSK="$EXISTING_PSK"
+    echo "  Keeping saved uplink SSID: $UPLINK_SSID"
+elif [ -t 0 ]; then
+    read -r -p "Upstream Wi-Fi SSID: " UPLINK_SSID
+    read -r -s -p "Upstream Wi-Fi password: " UPLINK_PSK
+    echo
+else
+    UPLINK_SSID=""
+    UPLINK_PSK=""
+fi
+
+if [ -z "$UPLINK_SSID" ] || [ -z "$UPLINK_PSK" ]; then
+    echo -e "${RED}Uplink SSID and password are required.${NC}"
+    echo "Re-run interactively, or set SSB_UPLINK_SSID and SSB_UPLINK_PSK."
     exit 1
 fi
 
-DESKTOP_HOME="/home/$DESKTOP_USER"
-echo -e "${GREEN}  Desktop user: $DESKTOP_USER${NC}"
-echo -e "${GREEN}  Home directory: $DESKTOP_HOME${NC}"
+python3 - "$CONFIG_DIR/config.json" "$UPLINK_SSID" "$UPLINK_PSK" "$HW_MODE" "$CH1" "$CH2" "$HT" "$COUNTRY" << 'PY'
+import json, os, sys
+path, ssid, psk, hw, ch1, ch2, ht, country = sys.argv[1:9]
+with open(path) as fh:
+    cfg = json.load(fh)
+cfg["wan_interface"] = "wlan0"
+cfg.pop("dual_ap_mode", None)
+cfg["country_code"] = country
+cfg["ap_interfaces"] = ["wlan1", "wlan2"]
+cfg["uplink"] = {"ssid": ssid, "psk": psk, "key_mgmt": "wpa-psk"}
+ifaces = cfg.setdefault("interfaces", {})
+ifaces.pop("wlan0", None)
 
-# Add to necessary groups
-usermod -aG video,audio,input,tty "$DESKTOP_USER"
+def ensure(name, channel, gw, start, end):
+    info = ifaces.setdefault(name, {})
+    info["enabled"] = True
+    info.setdefault("ap_ip", gw)
+    info.setdefault("ap_netmask", "255.255.255.0")
+    info.setdefault("dhcp_range_start", start)
+    info.setdefault("dhcp_range_end", end)
+    info.setdefault("dhcp_lease_time", "10m")
+    info["channel"] = int(channel)
+    info["hw_mode"] = hw
+    info["ht_capab"] = ht
 
-# ===== CREATE DIRECTORIES =====
-echo ""
-echo -e "${CYAN}[5/11] Creating directories...${NC}"
+ensure("wlan1", ch1, "192.168.4.1", "192.168.4.10", "192.168.4.100")
+ensure("wlan2", ch2, "192.168.5.1", "192.168.5.10", "192.168.5.100")
+with open(path, "w") as fh:
+    json.dump(cfg, fh, indent=2)
+    fh.write("\n")
+os.chmod(path, 0o600)
+PY
 
-mkdir -p "$INSTALL_DIR"
-mkdir -p "$CONFIG_DIR"
-mkdir -p "$RUN_DIR"
-mkdir -p "$LOG_DIR"
-mkdir -p "$INSTALL_DIR/web/static/assets"
+mkdir -p /etc/NetworkManager/conf.d /etc/NetworkManager/dispatcher.d
+cp "$SCRIPT_DIR/scripts/99-ssb-nm.conf" /etc/NetworkManager/conf.d/99-ssb.conf
+cp "$SCRIPT_DIR/scripts/nm-dispatcher-ssb" /etc/NetworkManager/dispatcher.d/99-ssb-route-metric
+chmod 755 /etc/NetworkManager/dispatcher.d/99-ssb-route-metric
 
-# Set permissions
-chmod 755 "$INSTALL_DIR"
-chmod 700 "$CONFIG_DIR"
-chmod 700 "$RUN_DIR"
-chmod 700 "$LOG_DIR"
+if command -v raspi-config >/dev/null 2>&1; then
+    raspi-config nonint do_wifi_country "$COUNTRY" 2>/dev/null || true
+fi
+printf 'options cfg80211 ieee80211_regdom=%s\n' "$COUNTRY" > /etc/modprobe.d/cfg80211.conf
 
-echo "  - $INSTALL_DIR"
-echo "  - $CONFIG_DIR"
-echo "  - $RUN_DIR"
-echo "  - $LOG_DIR"
-
-# ===== COPY FILES =====
-echo ""
-echo -e "${CYAN}[6/11] Installing application files...${NC}"
-
-# Copy all application files
-cp -r "$SCRIPT_DIR/ap" "$INSTALL_DIR/"
-cp -r "$SCRIPT_DIR/qr" "$INSTALL_DIR/"
-cp -r "$SCRIPT_DIR/web" "$INSTALL_DIR/"
-cp -r "$SCRIPT_DIR/sensehat" "$INSTALL_DIR/"
-cp -r "$SCRIPT_DIR/scripts" "$INSTALL_DIR/"
-
-# Copy config and update dual_ap_mode setting
-cp "$SCRIPT_DIR/config/ssb-ap.json" "$CONFIG_DIR/config.json"
-
-if [ "$DUAL_AP_MODE" = true ]; then
-    # Enable dual AP mode in config
-    python3 -c "
-import json
-with open('$CONFIG_DIR/config.json', 'r') as f:
-    config = json.load(f)
-config['dual_ap_mode'] = True
-config['interfaces']['wlan1']['enabled'] = True
-with open('$CONFIG_DIR/config.json', 'w') as f:
-    json.dump(config, f, indent=2)
-"
-    echo "  - Dual AP mode enabled in config"
+if [ "$NAMES_OK" != true ]; then
+    echo ""
+    echo -e "${YELLOW}Interface names are not pinned yet.${NC}"
+    echo "  onboard is '$ONBOARD' (needs wlan0)"
+    echo "  $AP1_MAC is '$AP1_NOW' (needs wlan1)"
+    echo "  $AP2_MAC is '$AP2_NOW' (needs wlan2)"
+    echo ""
+    echo "Reboot so the .link files take effect, then run sudo ./install.sh again."
+    echo "The uplink password is already saved in $CONFIG_DIR/config.json."
+    exit 2
 fi
 
-chmod 600 "$CONFIG_DIR/config.json"
+echo -e "${CYAN}[4/7] Configuring NetworkManager, hostapd, and dnsmasq...${NC}"
+systemctl enable NetworkManager >/dev/null 2>&1 || true
+systemctl restart NetworkManager >/dev/null 2>&1 || true
+nmcli general reload >/dev/null 2>&1 || true
 
-# Make scripts executable
-chmod +x "$INSTALL_DIR/scripts/"*.sh
-chmod +x "$INSTALL_DIR/scripts/ssb-show"
-chmod +x "$INSTALL_DIR/ap/ap_rotate.py"
-chmod +x "$INSTALL_DIR/qr/make_qr.py"
-chmod +x "$INSTALL_DIR/web/server.py"
-chmod +x "$INSTALL_DIR/sensehat/sensehat_monitor.py"
-
-# Install ssb-show command
-ln -sf "$INSTALL_DIR/scripts/ssb-show" /usr/local/bin/ssb-show
-
-echo -e "${GREEN}✅ Files installed${NC}"
-
-# ===== CONFIGURE HOSTAPD =====
-echo ""
-echo -e "${CYAN}[7/11] Configuring hostapd and dnsmasq...${NC}"
-
-# Stop services
 systemctl stop hostapd 2>/dev/null || true
 systemctl stop "hostapd@wlan0" 2>/dev/null || true
 systemctl stop "hostapd@wlan1" 2>/dev/null || true
+systemctl stop "hostapd@wlan2" 2>/dev/null || true
 systemctl stop dnsmasq 2>/dev/null || true
+systemctl unmask hostapd 2>/dev/null || true
+systemctl disable hostapd 2>/dev/null || true
+if [ -L /etc/hostapd/hostapd.conf ]; then
+    rm -f /etc/hostapd/hostapd.conf
+fi
+mkdir -p /etc/hostapd /etc/dnsmasq.d
+echo 'DAEMON_CONF=""' > /etc/default/hostapd
 
-# Backup existing configs
-BACKUP_DIR="/etc/backup_ssb_$(date +%Y%m%d_%H%M%S)"
-mkdir -p "$BACKUP_DIR"
-[ -f /etc/hostapd/hostapd.conf ] && cp /etc/hostapd/hostapd.conf "$BACKUP_DIR/"
-[ -f /etc/dnsmasq.conf ] && cp /etc/dnsmasq.conf "$BACKUP_DIR/"
-echo -e "${BLUE}  - Backups saved to $BACKUP_DIR${NC}"
-
-# Create hostapd directory
-mkdir -p /etc/hostapd
-
-# Install hostapd template service for dual mode
 cp "$SCRIPT_DIR/systemd/hostapd@.service" /etc/systemd/system/
+mkdir -p /etc/systemd/system/dnsmasq.service.d
+cp "$SCRIPT_DIR/systemd/dnsmasq.service.d/ssb.conf" /etc/systemd/system/dnsmasq.service.d/ssb.conf
 
-# Install dnsmasq configs
-mkdir -p /etc/dnsmasq.d
+"$INSTALL_DIR/scripts/setup-network.sh"
+"$INSTALL_DIR/scripts/firewall.sh"
 
-if [ "$DUAL_AP_MODE" = true ]; then
-    # Dual mode: use per-interface configs
-    cp "$INSTALL_DIR/ap/dnsmasq-wlan0.conf" /etc/dnsmasq.d/ssb-wlan0.conf
-    cp "$INSTALL_DIR/ap/dnsmasq-wlan1.conf" /etc/dnsmasq.d/ssb-wlan1.conf
-    echo "  - Per-interface dnsmasq configs installed"
-else
-    # Single mode: use legacy config
-    cp "$INSTALL_DIR/ap/dnsmasq.conf" /etc/dnsmasq.d/ssb-wifi-kiosk.conf
-    echo "  - Single dnsmasq config installed"
-fi
-
-# Unmask hostapd (it's often masked by default)
-systemctl unmask hostapd
-
-# Disable default hostapd in dual mode (we use template units)
-if [ "$DUAL_AP_MODE" = true ]; then
-    systemctl disable hostapd 2>/dev/null || true
-else
-    # Single AP mode: create symlink so default hostapd.service finds config
-    # (hostapd.service has ConditionFileNotEmpty=/etc/hostapd/hostapd.conf)
-    ln -sf /etc/hostapd/hostapd-wlan0.conf /etc/hostapd/hostapd.conf
-    echo "  - Created symlink /etc/hostapd/hostapd.conf -> hostapd-wlan0.conf"
-fi
-
-echo -e "${GREEN}✅ Network services configured${NC}"
-
-# ===== INSTALL SYSTEMD SERVICES =====
-echo ""
-echo -e "${CYAN}[8/11] Installing systemd services...${NC}"
-
-# Copy service files
+echo -e "${CYAN}[5/7] Installing systemd services...${NC}"
 for svc in "$SCRIPT_DIR/systemd/"*.service; do
     cp "$svc" /etc/systemd/system/
 done
-
-# Reload systemd
 systemctl daemon-reload
+systemctl enable ssb-ap-addr ssb-firewall ssb-ap-rotate ssb-webserver ssb-sensehat dnsmasq
+systemctl enable hostapd@wlan1 hostapd@wlan2
 
-# Enable services
-systemctl enable ssb-firewall
-systemctl enable ssb-ap-rotate
-systemctl enable ssb-webserver
-systemctl enable ssb-sensehat
-systemctl enable dnsmasq
-
-if [ "$DUAL_AP_MODE" = true ]; then
-    # Enable hostapd template units
-    systemctl enable "hostapd@wlan0"
-    systemctl enable "hostapd@wlan1"
-    echo "  - hostapd@wlan0"
-    echo "  - hostapd@wlan1"
-else
-    systemctl enable hostapd
-    # Also configure for legacy mode
-    echo 'DAEMON_CONF="/etc/hostapd/hostapd-wlan0.conf"' > /etc/default/hostapd
-    echo "  - hostapd"
-fi
-
-echo "  - ssb-firewall"
-echo "  - ssb-ap-rotate"
-echo "  - ssb-webserver"
-echo "  - ssb-sensehat"
-echo "  - dnsmasq"
-
-echo -e "${GREEN}✅ Services installed and enabled${NC}"
-
-# ===== CONFIGURE NETWORK INTERFACES =====
-echo ""
-echo -e "${CYAN}[9/11] Configuring network interfaces...${NC}"
-
-# Configure wlan0
-"$INSTALL_DIR/scripts/setup-network.sh"
-
-# Configure wlan1 if dual mode
-if [ "$DUAL_AP_MODE" = true ] && [ "$WLAN1_AVAILABLE" = true ]; then
-    echo "  Configuring wlan1..."
-    
-    # Set static IP for wlan1
-    ip addr flush dev wlan1 2>/dev/null || true
-    ip addr add 192.168.5.1/24 dev wlan1 2>/dev/null || true
-    ip link set wlan1 up 2>/dev/null || true
-    
-    # Disable power saving on wlan1
-    iw dev wlan1 set power_save off 2>/dev/null || true
-    
-    echo -e "${GREEN}  - wlan1 configured (192.168.5.1)${NC}"
-fi
-
-# Configure firewall (now handles both interfaces)
-"$INSTALL_DIR/scripts/firewall.sh"
-
-echo -e "${GREEN}✅ Network configured${NC}"
-
-# ===== CONFIGURE DESKTOP KIOSK =====
-echo ""
-echo -e "${CYAN}[10/11] Configuring desktop kiosk mode...${NC}"
-
-# Create LXDE autostart directory
+echo -e "${CYAN}[6/7] Configuring the desktop kiosk...${NC}"
 AUTOSTART_DIR="$DESKTOP_HOME/.config/lxsession/LXDE-pi"
 mkdir -p "$AUTOSTART_DIR"
-
-# Create autostart file for kiosk mode
 cat > "$AUTOSTART_DIR/autostart" << 'EOF'
 @lxpanel --profile LXDE-pi
 @pcmanfm --desktop --profile LXDE-pi
@@ -396,17 +373,12 @@ cat > "$AUTOSTART_DIR/autostart" << 'EOF'
 EOF
 chown -R "$DESKTOP_USER:$DESKTOP_USER" "$DESKTOP_HOME/.config"
 
-# Create kiosk startup script (waits for web server)
 cat > "$INSTALL_DIR/scripts/start-kiosk.sh" << 'EOF'
 #!/bin/bash
-# SSB WiFi Kiosk - Desktop Startup Script
-
 LOG_FILE="/tmp/ssb-kiosk.log"
 exec > "$LOG_FILE" 2>&1
 echo "Starting SSB Kiosk at $(date)"
 
-# Wait for web server to be ready
-echo "Waiting for web server..."
 for i in {1..60}; do
     if curl -s http://localhost:8080/health > /dev/null 2>&1; then
         echo "Web server ready after $i seconds"
@@ -415,11 +387,7 @@ for i in {1..60}; do
     sleep 1
 done
 
-# Give desktop a moment to fully load
 sleep 2
-
-# Start Chromium in kiosk mode
-echo "Starting Chromium..."
 exec chromium \
     --kiosk \
     --noerrdialogs \
@@ -441,139 +409,43 @@ exec chromium \
 EOF
 chmod +x "$INSTALL_DIR/scripts/start-kiosk.sh"
 
-# Configure autologin to desktop using raspi-config
-echo "Configuring desktop autologin..."
-if command -v raspi-config &> /dev/null; then
+if command -v raspi-config >/dev/null 2>&1; then
     raspi-config nonint do_boot_behaviour B4 2>/dev/null || true
-    echo "  - Desktop autologin enabled via raspi-config"
-else
-    # Manual lightdm configuration if raspi-config not available
-    if [ -f /etc/lightdm/lightdm.conf ]; then
-        sed -i "s/^#autologin-user=.*/autologin-user=$DESKTOP_USER/" /etc/lightdm/lightdm.conf
-        sed -i "s/^autologin-user=.*/autologin-user=$DESKTOP_USER/" /etc/lightdm/lightdm.conf
-        echo "  - Desktop autologin configured via lightdm"
-    fi
+elif [ -f /etc/lightdm/lightdm.conf ]; then
+    sed -i "s/^#\\?autologin-user=.*/autologin-user=$DESKTOP_USER/" /etc/lightdm/lightdm.conf
 fi
 
-echo -e "${GREEN}✅ Desktop kiosk configured${NC}"
-
-# ===== START SERVICES =====
-echo ""
-echo -e "${CYAN}[11/11] Starting services...${NC}"
-
-# Start services
-systemctl start ssb-firewall
-
-if [ "$DUAL_AP_MODE" = true ]; then
-    systemctl start "hostapd@wlan0" || echo -e "${YELLOW}  hostapd@wlan0 will start after first rotation${NC}"
-    systemctl start "hostapd@wlan1" || echo -e "${YELLOW}  hostapd@wlan1 will start after first rotation${NC}"
-else
-    systemctl start hostapd || echo -e "${YELLOW}  hostapd will start after first rotation${NC}"
-fi
-
-sleep 2
-systemctl start dnsmasq
-sleep 2
-systemctl start ssb-ap-rotate
+echo -e "${CYAN}[7/7] Starting services...${NC}"
+systemctl restart ssb-ap-addr
+systemctl restart ssb-firewall
+systemctl restart dnsmasq
+systemctl restart ssb-ap-rotate
 sleep 3
-systemctl start ssb-webserver
-systemctl start ssb-sensehat
+systemctl restart ssb-webserver
+systemctl restart ssb-sensehat || true
 
-echo -e "${GREEN}✅ Services started${NC}"
-
-# ===== VERIFICATION =====
 echo ""
-echo -e "${CYAN}Verifying installation...${NC}"
-
-check_service() {
-    if systemctl is-active --quiet "$1"; then
-        echo -e "  $1: ${GREEN}✅ Running${NC}"
-        return 0
+for svc in dnsmasq ssb-ap-rotate ssb-webserver ssb-sensehat hostapd@wlan1; do
+    if systemctl is-active --quiet "$svc"; then
+        echo -e "  $svc: ${GREEN}running${NC}"
     else
-        echo -e "  $1: ${YELLOW}⚠️  Starting...${NC}"
-        return 1
+        echo -e "  $svc: ${YELLOW}not running yet${NC}"
     fi
-}
-
-echo ""
-if [ "$DUAL_AP_MODE" = true ]; then
-    check_service "hostapd@wlan0"
-    check_service "hostapd@wlan1"
+done
+if systemctl is-active --quiet hostapd@wlan2; then
+    echo -e "  hostapd@wlan2: ${GREEN}running${NC}"
 else
-    check_service hostapd
-fi
-check_service dnsmasq
-check_service ssb-ap-rotate
-check_service ssb-webserver
-check_service ssb-sensehat
-
-# ===== COMPLETE =====
-echo ""
-echo -e "${GREEN}"
-cat << "EOF"
-╔═══════════════════════════════════════════════════════════════════╗
-║                                                                   ║
-║   🎉  INSTALLATION COMPLETE!                                     ║
-║                                                                   ║
-╠═══════════════════════════════════════════════════════════════════╣
-║                                                                   ║
-║   📶 WiFi AP is running with rotating credentials               ║
-║   🖥️  Kiosk UI: http://localhost:8080                            ║
-║   🔑 Show credentials: sudo ssb-show                            ║
-║                                                                   ║
-╠═══════════════════════════════════════════════════════════════════╣
-║                                                                   ║
-║   🔧 USEFUL COMMANDS                                             ║
-║                                                                   ║
-║   View credentials:   sudo ssb-show                              ║
-║   View logs:          journalctl -u ssb-ap-rotate -f             ║
-║   Restart AP:         sudo systemctl restart ssb-ap-rotate       ║
-EOF
-
-if [ "$DUAL_AP_MODE" = true ]; then
-cat << "EOF"
-║   Force rotation:                                                ║
-║     wlan0: sudo touch /var/run/ssb-ap/trigger-rotate-wlan0      ║
-║     wlan1: sudo touch /var/run/ssb-ap/trigger-rotate-wlan1      ║
-EOF
-else
-cat << "EOF"
-║   Force rotation:     sudo touch /var/run/ssb-ap/trigger-rotate-wlan0 ║
-EOF
-fi
-
-cat << "EOF"
-║                                                                   ║
-╠═══════════════════════════════════════════════════════════════════╣
-║                                                                   ║
-║   📁 CONFIGURATION                                               ║
-║                                                                   ║
-║   Main config:        /etc/ssb-ap/config.json                    ║
-║   Kiosk content:      /opt/ssb-wifi-kiosk/web/static/config.js   ║
-║   Rotation logs:      /var/log/ssb-ap/rotations.json             ║
-║                                                                   ║
-╚═══════════════════════════════════════════════════════════════════╝
-EOF
-echo -e "${NC}"
-
-if [ "$DUAL_AP_MODE" = true ]; then
-    echo -e "${CYAN}Dual AP Mode: ENABLED${NC}"
-    echo -e "  wlan0: 192.168.4.x subnet"
-    echo -e "  wlan1: 192.168.5.x subnet"
-    echo ""
-fi
-
-# Show current credentials
-echo -e "${YELLOW}Current WiFi Credentials:${NC}"
-sleep 2  # Give time for first rotation
-if [ -f "/var/run/ssb-ap/current-wlan0.json" ]; then
-    ssb-show 2>/dev/null || echo "Run 'sudo ssb-show' to see credentials"
-elif [ -f "/var/run/ssb-ap/current.json" ]; then
-    ssb-show 2>/dev/null || echo "Run 'sudo ssb-show' to see credentials"
-else
-    echo "  Credentials will be generated shortly..."
+    echo -e "  hostapd@wlan2: ${BLUE}starts on the first handoff${NC}"
 fi
 
 echo ""
-echo -e "${BLUE}💡 Reboot recommended to verify autologin: sudo reboot${NC}"
+echo -e "${GREEN}Installation complete.${NC}"
+echo "  Uplink:    wlan0 via NetworkManager ($UPLINK_SSID)"
+echo "  Active AP: wlan1, then alternates with wlan2"
+echo "  Kiosk:     http://localhost:8080"
+echo "  Credentials: sudo ssb-show"
+echo "  Handoff:   sudo touch /var/run/ssb-ap/trigger-rotate"
 echo ""
+echo "Use a 5V 3A supply. Two USB radios, the Sense HAT, and HDMI are tight on a Pi 3."
+echo "After boot, vcgencmd get_throttled should print throttled=0x0."
+echo "Reboot once to confirm the kiosk autologin: sudo reboot"

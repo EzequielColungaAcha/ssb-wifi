@@ -13,8 +13,8 @@
       <div class="quadrant quadrant-1" id="quadrant1">
         <div class="content-wrapper">
           <img
-            src="/static/assets/logo.png"
-            alt="Logo"
+            src="/static/assets/logo_completo_fondo.svg"
+            alt="Super Smash Burger"
             class="logo"
             onerror="this.style.display='none'"
           />
@@ -23,49 +23,59 @@
         </div>
       </div>
 
-      <!-- Quadrant 2: Top Right -->
+      <!-- Quadrant 2: Top Right - rotating fries -->
       <div class="quadrant quadrant-2" id="quadrant2">
-        <div class="content-wrapper">
-          <h2 id="q2-title">Menu del Dia</h2>
-          <ul class="menu-list" id="q2-content">
-            <li>Smash Classic - $5.500</li>
-            <li>Smash Doble - $7.500</li>
-            <li>Smash Bacon - $8.000</li>
-            <li>Papas Fritas - $2.500</li>
-          </ul>
+        <div class="fries-stage" id="fries-stage">
+          <img
+            src="/static/assets/Papas.png"
+            alt="Papas Fritas"
+            class="fries-photo"
+            id="fries-photo"
+          />
+          <div class="fries-caption">
+            <h2 id="fries-name">Papas Fritas</h2>
+            <div class="fries-dots" id="fries-dots" aria-hidden="true"></div>
+          </div>
         </div>
       </div>
 
-      <!-- Quadrant 3: Bottom Left -->
+      <!-- Quadrant 3: Bottom Left - rotating burgers -->
       <div class="quadrant quadrant-3" id="quadrant3">
-        <div class="content-wrapper">
-          <h2 id="q3-title">Promociones</h2>
-          <div id="q3-content">
-            <div class="promo-item">
-              <span class="promo-icon">🍔</span>
-              <span>2x1 los Martes!</span>
-            </div>
-            <div class="promo-item">
-              <span class="promo-icon">🍟</span>
-              <span>Combo + Bebida gratis</span>
-            </div>
-            <div class="promo-item">
-              <span class="promo-icon">🎉</span>
-              <span>Happy Hour 17-19hs</span>
-            </div>
+        <div class="burger-stage" id="burger-stage">
+          <img
+            src="/static/assets/Americana.png"
+            alt="Americana"
+            class="burger-photo"
+            id="burger-photo"
+          />
+          <div class="burger-caption">
+            <h2 id="burger-name">Americana</h2>
+            <p id="burger-desc">
+              Pan de papa con doble carne smash, cada carne lleva 2 fetas de
+              queso cheddar, tomate, lechuga y salsa thousand island.
+            </p>
+            <div class="burger-dots" id="burger-dots" aria-hidden="true"></div>
           </div>
         </div>
       </div>
 
-      <!-- Quadrant 4: Bottom Right - QR Code(s) -->
+      <!-- Quadrant 4: Bottom Right - drinks and QR -->
       <div class="quadrant quadrant-4" id="quadrant4">
-        <!-- Single AP Mode -->
-        <div class="qr-wrapper" id="single-ap-view">
-          <div class="qr-header">
-            <span class="wifi-icon">📶</span>
-            <span>WiFi Gratis</span>
+        <div class="drink-stage" id="drink-stage">
+          <div class="drink-frame">
+            <img
+              src="/static/assets/agua.png"
+              alt="Agua"
+              class="drink-photo is-tight"
+              id="drink-photo"
+            />
           </div>
+          <p class="drink-name" id="drink-name">Agua</p>
+          <div class="drink-dots" id="drink-dots" aria-hidden="true"></div>
+        </div>
 
+        <div class="qr-wrapper" id="single-ap-view">
+          <div class="qr-header">WIFI</div>
           <div class="qr-container">
             <img
               src="/static/qr.png"
@@ -74,82 +84,7 @@
               class="qr-image"
             />
           </div>
-
-          <div class="ssid-display">
-            <span class="ssid-label">Red:</span>
-            <span class="ssid-value" id="ssid-value">{{ ssid }}</span>
-          </div>
-
-          <div class="status-bar">
-            <div class="status-item">
-              <span class="status-label">Estado:</span>
-              <span class="status-value" id="status-state">{{ state }}</span>
-            </div>
-            <div class="status-item">
-              <span class="status-label">Conectados:</span>
-              <span class="status-value" id="client-count"
-                >{{ client_count }}</span
-              >
-            </div>
-            <div class="status-item">
-              <span class="status-label">Expira en:</span>
-              <span class="status-value" id="time-remaining">--:--</span>
-            </div>
-          </div>
-
-          <p class="scan-instruction">Escaneá el código QR para conectarte</p>
-        </div>
-
-        <!-- Dual AP Mode -->
-        <div class="dual-qr-wrapper" id="dual-ap-view" style="display: none">
-          <div class="qr-header">
-            <span class="wifi-icon">📶</span>
-            <span>WiFi Gratis</span>
-          </div>
-
-          <div class="dual-qr-container">
-            <!-- wlan0 -->
-            <div class="qr-panel" id="qr-panel-wlan0">
-              <div class="qr-container-small">
-                <img
-                  src="/static/qr-wlan0.png"
-                  alt="WiFi QR (0)"
-                  id="qr-image-wlan0"
-                  class="qr-image-small"
-                />
-              </div>
-              <div class="ssid-display-small">
-                <span class="interface-label">0:</span>
-                <span class="ssid-value-small" id="ssid-wlan0">---</span>
-              </div>
-              <div class="time-display-small">
-                <span id="time-wlan0">--:--</span>
-              </div>
-            </div>
-
-            <!-- wlan1 -->
-            <div class="qr-panel" id="qr-panel-wlan1">
-              <div class="qr-container-small">
-                <img
-                  src="/static/qr-wlan1.png"
-                  alt="WiFi QR (1)"
-                  id="qr-image-wlan1"
-                  class="qr-image-small"
-                />
-              </div>
-              <div class="ssid-display-small">
-                <span class="interface-label">1:</span>
-                <span class="ssid-value-small" id="ssid-wlan1">---</span>
-              </div>
-              <div class="time-display-small">
-                <span id="time-wlan1">--:--</span>
-              </div>
-            </div>
-          </div>
-
-          <p class="scan-instruction">
-            Escaneá cualquier código QR para conectarte
-          </p>
+          <p class="qr-alias">Alias: 'PILA.SMASH'</p>
         </div>
       </div>
     </div>
@@ -157,9 +92,7 @@
     <script>
       // Configuration
       const POLL_INTERVAL = 2000;
-      let lastQrMtime = {};
-      let expiresAt = {};
-      let dualApMode = false;
+      let lastQrMtime = 0;
 
       // Apply custom configuration from config.js
       function applyConfig() {
@@ -182,43 +115,36 @@
           }
 
           if (cfg.quadrant2) {
-            if (cfg.quadrant2.title) {
-              document.getElementById('q2-title').textContent =
-                cfg.quadrant2.title;
-            }
-            if (cfg.quadrant2.items && Array.isArray(cfg.quadrant2.items)) {
-              const list = document.getElementById('q2-content');
-              list.innerHTML = cfg.quadrant2.items
-                .map((item) => `<li>${item}</li>`)
-                .join('');
-            }
             if (cfg.quadrant2.backgroundColor) {
               document.querySelector('.quadrant-2').style.background =
                 cfg.quadrant2.backgroundColor;
             }
+            if (cfg.quadrant2.fries && cfg.quadrant2.fries.length) {
+              startFriesRotation(
+                cfg.quadrant2.fries,
+                cfg.quadrant2.rotateIntervalMs || 8000
+              );
+            }
           }
 
           if (cfg.quadrant3) {
-            if (cfg.quadrant3.title) {
-              document.getElementById('q3-title').textContent =
-                cfg.quadrant3.title;
-            }
-            if (cfg.quadrant3.promos && Array.isArray(cfg.quadrant3.promos)) {
-              const container = document.getElementById('q3-content');
-              container.innerHTML = cfg.quadrant3.promos
-                .map(
-                  (promo) =>
-                    `<div class="promo-item">
-                      <span class="promo-icon">${promo.icon || '🍔'}</span>
-                      <span>${promo.text}</span>
-                    </div>`
-                )
-                .join('');
-            }
             if (cfg.quadrant3.backgroundColor) {
               document.querySelector('.quadrant-3').style.background =
                 cfg.quadrant3.backgroundColor;
             }
+            if (cfg.quadrant3.burgers && cfg.quadrant3.burgers.length) {
+              startBurgerRotation(
+                cfg.quadrant3.burgers,
+                cfg.quadrant3.rotateIntervalMs || 8000
+              );
+            }
+          }
+
+          if (cfg.quadrant4 && cfg.quadrant4.drinks && cfg.quadrant4.drinks.length) {
+            startDrinkRotation(
+              cfg.quadrant4.drinks,
+              cfg.quadrant4.rotateIntervalMs || 8000
+            );
           }
 
           if (cfg.customCSS) {
@@ -229,146 +155,163 @@
         }
       }
 
-      // Format seconds as MM:SS
-      function formatTime(seconds) {
-        if (seconds <= 0) return '00:00';
-        const mins = Math.floor(seconds / 60);
-        const secs = seconds % 60;
-        return `${mins.toString().padStart(2, '0')}:${secs
-          .toString()
-          .padStart(2, '0')}`;
-      }
+      function startFriesRotation(fries, intervalMs) {
+        const stage = document.getElementById('fries-stage');
+        const photo = document.getElementById('fries-photo');
+        const nameEl = document.getElementById('fries-name');
+        const dotsEl = document.getElementById('fries-dots');
+        let index = 0;
+        let fading = false;
 
-      // Update countdown timer
-      function updateCountdown() {
-        const now = Date.now() / 1000;
+        fries.forEach((item) => {
+          const preload = new Image();
+          preload.src = item.image;
+        });
 
-        if (dualApMode) {
-          // Update both interfaces
-          ['wlan0', 'wlan1'].forEach((iface) => {
-            if (expiresAt[iface]) {
-              const remaining = Math.max(0, Math.floor(expiresAt[iface] - now));
-              const el = document.getElementById(`time-${iface}`);
-              if (el) {
-                el.textContent = formatTime(remaining);
-                // Blink warning when < 60 seconds
-                if (remaining <= 60 && remaining > 0) {
-                  el.classList.add('warning');
-                } else {
-                  el.classList.remove('warning');
-                }
-              }
-            }
+        function renderDots() {
+          dotsEl.replaceChildren();
+          fries.forEach((_, dotIndex) => {
+            const dot = document.createElement('span');
+            if (dotIndex === index) dot.className = 'is-active';
+            dotsEl.appendChild(dot);
           });
-        } else {
-          // Single AP mode
-          if (expiresAt['wlan0']) {
-            const remaining = Math.max(0, Math.floor(expiresAt['wlan0'] - now));
-            const el = document.getElementById('time-remaining');
-            if (el) {
-              el.textContent = formatTime(remaining);
-              if (remaining <= 60 && remaining > 0) {
-                el.classList.add('warning');
-              } else {
-                el.classList.remove('warning');
-              }
-            }
-          }
         }
+
+        function showFries(nextIndex) {
+          const item = fries[nextIndex];
+          photo.src = item.image;
+          photo.alt = item.name;
+          nameEl.textContent = item.name;
+          index = nextIndex;
+          renderDots();
+        }
+
+        showFries(0);
+
+        if (fries.length < 2) return;
+
+        setInterval(function () {
+          if (fading) return;
+          fading = true;
+          stage.classList.add('is-fading');
+          setTimeout(function () {
+            showFries((index + 1) % fries.length);
+            stage.classList.remove('is-fading');
+            fading = false;
+          }, 280);
+        }, intervalMs);
       }
 
-      // Switch between single and dual AP views
-      function setDualApMode(enabled) {
-        dualApMode = enabled;
-        const singleView = document.getElementById('single-ap-view');
-        const dualView = document.getElementById('dual-ap-view');
+      function startBurgerRotation(burgers, intervalMs) {
+        const stage = document.getElementById('burger-stage');
+        const photo = document.getElementById('burger-photo');
+        const nameEl = document.getElementById('burger-name');
+        const descEl = document.getElementById('burger-desc');
+        const dotsEl = document.getElementById('burger-dots');
+        let index = 0;
+        let fading = false;
 
-        if (enabled) {
-          singleView.style.display = 'none';
-          dualView.style.display = 'block';
-        } else {
-          singleView.style.display = 'block';
-          dualView.style.display = 'none';
+        burgers.forEach((burger) => {
+          const preload = new Image();
+          preload.src = burger.image;
+        });
+
+        function renderDots() {
+          dotsEl.replaceChildren();
+          burgers.forEach((_, dotIndex) => {
+            const dot = document.createElement('span');
+            if (dotIndex === index) dot.className = 'is-active';
+            dotsEl.appendChild(dot);
+          });
         }
+
+        function showBurger(nextIndex) {
+          const burger = burgers[nextIndex];
+          photo.src = burger.image;
+          photo.alt = burger.name;
+          nameEl.textContent = burger.name;
+          descEl.textContent = burger.description;
+          index = nextIndex;
+          renderDots();
+        }
+
+        showBurger(0);
+
+        if (burgers.length < 2) return;
+
+        setInterval(function () {
+          if (fading) return;
+          fading = true;
+          stage.classList.add('is-fading');
+          setTimeout(function () {
+            showBurger((index + 1) % burgers.length);
+            stage.classList.remove('is-fading');
+            fading = false;
+          }, 280);
+        }, intervalMs);
       }
 
-      // Poll status endpoint
+      function startDrinkRotation(drinks, intervalMs) {
+        const stage = document.getElementById('drink-stage');
+        const photo = document.getElementById('drink-photo');
+        const nameEl = document.getElementById('drink-name');
+        const dotsEl = document.getElementById('drink-dots');
+        let index = 0;
+        let fading = false;
+
+        drinks.forEach((drink) => {
+          const preload = new Image();
+          preload.src = drink.image;
+        });
+
+        function renderDots() {
+          dotsEl.replaceChildren();
+          drinks.forEach((_, dotIndex) => {
+            const dot = document.createElement('span');
+            if (dotIndex === index) dot.className = 'is-active';
+            dotsEl.appendChild(dot);
+          });
+        }
+
+        function showDrink(nextIndex) {
+          const drink = drinks[nextIndex];
+          photo.src = drink.image;
+          photo.alt = drink.name;
+          photo.classList.toggle('is-tight', Boolean(drink.tightCrop));
+          nameEl.textContent = drink.name;
+          index = nextIndex;
+          renderDots();
+        }
+
+        showDrink(0);
+
+        if (drinks.length < 2) return;
+
+        setInterval(function () {
+          if (fading) return;
+          fading = true;
+          stage.classList.add('is-fading');
+          setTimeout(function () {
+            showDrink((index + 1) % drinks.length);
+            stage.classList.remove('is-fading');
+            fading = false;
+          }, 280);
+        }, intervalMs);
+      }
+
+      // Keep the QR in sync when the active network changes.
       async function pollStatus() {
         try {
           const response = await fetch('/status');
           if (!response.ok) throw new Error('Status fetch failed');
 
           const data = await response.json();
-
-          // Check if dual AP mode changed
-          if (data.dual_ap_mode !== dualApMode) {
-            setDualApMode(data.dual_ap_mode);
+          if (data.qr_mtime && data.qr_mtime !== lastQrMtime) {
+            lastQrMtime = data.qr_mtime;
+            document.getElementById('qr-image').src = '/static/qr.png?' + Date.now();
           }
-
-          if (data.dual_ap_mode && data.interfaces) {
-            // Dual AP mode - update both interfaces
-            ['wlan0', 'wlan1'].forEach((iface) => {
-              const ifaceData = data.interfaces[iface];
-              if (ifaceData && ifaceData.enabled) {
-                // Update SSID
-                const ssidEl = document.getElementById(`ssid-${iface}`);
-                if (ssidEl) ssidEl.textContent = ifaceData.ssid || '---';
-
-                // Update expiration
-                expiresAt[iface] = ifaceData.expires_at || 0;
-
-                // Check if QR needs refresh
-                if (
-                  ifaceData.qr_mtime &&
-                  ifaceData.qr_mtime !== lastQrMtime[iface]
-                ) {
-                  lastQrMtime[iface] = ifaceData.qr_mtime;
-                  const qrImg = document.getElementById(`qr-image-${iface}`);
-                  if (qrImg) {
-                    qrImg.src = `/static/qr-${iface}.png?` + Date.now();
-                  }
-                }
-
-                // Show/hide panel
-                const panel = document.getElementById(`qr-panel-${iface}`);
-                if (panel) panel.style.display = 'flex';
-              } else {
-                // Hide disabled interface
-                const panel = document.getElementById(`qr-panel-${iface}`);
-                if (panel) panel.style.display = 'none';
-              }
-            });
-          } else {
-            // Single AP mode
-            document.getElementById('ssid-value').textContent =
-              data.ssid || '---';
-
-            const stateEl = document.getElementById('status-state');
-            stateEl.textContent = data.state || 'unknown';
-            stateEl.className =
-              'status-value state-' + (data.state || 'unknown');
-
-            document.getElementById('client-count').textContent =
-              data.client_count || 0;
-
-            expiresAt['wlan0'] = data.expires_at || 0;
-            updateCountdown();
-
-            if (data.qr_mtime && data.qr_mtime !== lastQrMtime['main']) {
-              lastQrMtime['main'] = data.qr_mtime;
-              const qrImg = document.getElementById('qr-image');
-              qrImg.src = '/static/qr.png?' + Date.now();
-            }
-          }
-
-          updateCountdown();
         } catch (error) {
           console.error('Status poll error:', error);
-          if (!dualApMode) {
-            document.getElementById('status-state').textContent = 'error';
-            document.getElementById('status-state').className =
-              'status-value state-error';
-          }
         }
       }
 
@@ -377,7 +320,6 @@
         applyConfig();
         pollStatus();
         setInterval(pollStatus, POLL_INTERVAL);
-        setInterval(updateCountdown, 1000);
 
         // Prevent context menu and selection (kiosk mode)
         document.addEventListener('contextmenu', (e) => e.preventDefault());

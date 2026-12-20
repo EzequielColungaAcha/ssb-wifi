@@ -1,154 +1,297 @@
 #!/bin/bash
 # =========================================================
-#  SSB WiFi Kiosk - Network Interface Setup
-#  
-#  Configures WiFi interface(s) for AP mode:
-#  - Assigns static IP
-#  - Disables power management
-#  - Stops conflicting services
-#  
-#  Supports both single and dual AP modes.
-#  
-#  Run with: sudo ./setup-network.sh
+#  SSB WiFi Kiosk - Network setup
+#
+#  wlan0  onboard radio, NetworkManager Wi-Fi client (uplink)
+#  wlan1  USB access point
+#  wlan2  USB access point
+#
+#  NetworkManager does not manage wlan1/wlan2 and is not used
+#  in shared/AP mode. hostapd and dnsmasq own those radios.
+#
+#  Usage: sudo ./setup-network.sh            # uplink, DHCP, addresses
+#         sudo ./setup-network.sh --apply-ap # boot path: AP addresses only
 # =========================================================
 
 set -e
 
-# Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
-echo -e "${GREEN}"
-echo "╔═══════════════════════════════════════════════════════════╗"
-echo "║  SSB WiFi Kiosk - Network Setup                          ║"
-echo "╚═══════════════════════════════════════════════════════════╝"
-echo -e "${NC}"
+APPLY_AP_ONLY=false
+if [ "${1:-}" = "--apply-ap" ]; then
+    APPLY_AP_ONLY=true
+fi
 
-# Check root
 if [ "$EUID" -ne 0 ]; then
     echo -e "${RED}Error: This script must run as root${NC}"
     exit 1
 fi
 
-# Load config if available
 CONFIG_FILE="/etc/ssb-ap/config.json"
-DUAL_MODE=false
-WLAN0_IP="192.168.4.1"
-WLAN1_IP="192.168.5.1"
+DNSMASQ_FILE="/etc/dnsmasq.d/ssb-aps.conf"
 
-if [ -f "$CONFIG_FILE" ]; then
-    DUAL_MODE=$(python3 -c "import json; print(json.load(open('$CONFIG_FILE')).get('dual_ap_mode', False))" 2>/dev/null || echo "False")
-    WLAN0_IP=$(python3 -c "import json; print(json.load(open('$CONFIG_FILE')).get('interfaces', {}).get('wlan0', {}).get('ap_ip', '192.168.4.1'))" 2>/dev/null || echo "192.168.4.1")
-    WLAN1_IP=$(python3 -c "import json; print(json.load(open('$CONFIG_FILE')).get('interfaces', {}).get('wlan1', {}).get('ap_ip', '192.168.5.1'))" 2>/dev/null || echo "192.168.5.1")
+if [ ! -f "$CONFIG_FILE" ]; then
+    echo -e "${RED}Missing $CONFIG_FILE${NC}"
+    exit 1
 fi
 
-echo -e "${YELLOW}Dual AP Mode: ${DUAL_MODE}${NC}"
-echo ""
+echo -e "${GREEN}SSB WiFi Kiosk - Network setup${NC}"
 
-# ===== Stop conflicting services =====
-echo "Stopping conflicting services..."
-
-# Stop wpa_supplicant
-systemctl stop wpa_supplicant 2>/dev/null || true
-killall wpa_supplicant 2>/dev/null || true
-
-# Unblock WiFi if blocked
 rfkill unblock wlan 2>/dev/null || true
+rfkill unblock wifi 2>/dev/null || true
 
-# ===== Configure wlan0 =====
-configure_interface() {
-    local IFACE="$1"
-    local IP="$2"
-    
-    echo -e "${YELLOW}Configuring ${IFACE} (${IP})...${NC}"
-    
-    # Check if interface exists
-    if ! ip link show "$IFACE" &>/dev/null; then
-        echo -e "${YELLOW}  Interface ${IFACE} not found, skipping${NC}"
-        return 1
+COUNTRY=$(python3 -c "import json; print(json.load(open('$CONFIG_FILE')).get('country_code', 'AR'))")
+iw reg set "$COUNTRY" 2>/dev/null || true
+
+# Stop a previous install from pinning the onboard radio as an AP via dhcpcd.
+if [ -f /etc/dhcpcd.conf ]; then
+    python3 - << 'PY'
+from pathlib import Path
+path = Path("/etc/dhcpcd.conf")
+text = path.read_text()
+lines = text.splitlines(keepends=True)
+out = []
+skip = False
+for line in lines:
+    if line.startswith("# SSB WiFi Kiosk - wlan"):
+        skip = True
+        continue
+    if skip:
+        if line.strip() == "":
+            skip = False
+        continue
+    out.append(line)
+path.write_text("".join(out))
+PY
+fi
+
+mark_ap_unmanaged() {
+    local iface="$1"
+    if command -v nmcli >/dev/null 2>&1 && ip link show "$iface" >/dev/null 2>&1; then
+        nmcli device set "$iface" managed no 2>/dev/null || true
     fi
-    
-    # Tell NetworkManager to not manage this interface
-    if command -v nmcli &> /dev/null; then
-        nmcli device set "$IFACE" managed no 2>/dev/null || true
-    fi
-    
-    # Bring down interface
-    ip link set "$IFACE" down 2>/dev/null || true
-    
-    # Flush existing IP configuration
-    ip addr flush dev "$IFACE" 2>/dev/null || true
-    
-    # Assign static IP
-    ip addr add "${IP}/24" dev "$IFACE"
-    
-    # Bring up interface
-    ip link set "$IFACE" up
-    
-    # Disable power management
-    iw dev "$IFACE" set power_save off 2>/dev/null || true
-    
-    echo -e "${GREEN}  ${IFACE}: configured with IP ${IP}${NC}"
-    return 0
 }
 
-# Configure wlan0
-configure_interface "wlan0" "$WLAN0_IP"
+assign_ap_addresses() {
+    python3 - "$CONFIG_FILE" << 'PY'
+import json, subprocess, sys
+cfg = json.load(open(sys.argv[1]))
+for iface in cfg.get("ap_interfaces", ["wlan1", "wlan2"]):
+    info = cfg.get("interfaces", {}).get(iface, {})
+    if not info.get("enabled", True):
+        continue
+    ip = info.get("ap_ip")
+    if not ip:
+        continue
+    if subprocess.run(["ip", "link", "show", iface], capture_output=True).returncode != 0:
+        print(f"  {iface}: not present, skipping address")
+        continue
+    subprocess.run(["ip", "link", "set", iface, "up"], check=False)
+    subprocess.run(["ip", "addr", "replace", f"{ip}/24", "dev", iface], check=True)
+    subprocess.run(["iw", "dev", iface, "set", "power_save", "off"], capture_output=True)
+    print(f"  {iface}: {ip}/24")
+PY
+    for iface in wlan1 wlan2; do
+        mark_ap_unmanaged "$iface"
+    done
+}
 
-# Configure wlan1 if dual mode
-if [ "$DUAL_MODE" = "True" ]; then
-    configure_interface "wlan1" "$WLAN1_IP" || true
-fi
+write_dnsmasq() {
+    python3 - "$CONFIG_FILE" "$DNSMASQ_FILE" << 'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+lines = [
+    "# Generated by setup-network.sh. Do not point this at wlan0.",
+    "bind-dynamic",
+    "except-interface=lo",
+    "except-interface=wlan0",
+    "except-interface=eth0",
+    "no-resolv",
+    "server=1.1.1.1",
+    "server=8.8.8.8",
+    "cache-size=1000",
+    "log-dhcp",
+    "",
+]
+for iface in cfg.get("ap_interfaces", []):
+    info = cfg.get("interfaces", {}).get(iface, {})
+    if not info.get("enabled", True):
+        continue
+    lines += [
+        f"interface={iface}",
+        "dhcp-range=tag:{iface},{start},{end},{mask},{lease}".format(
+            iface=iface,
+            start=info["dhcp_range_start"],
+            end=info["dhcp_range_end"],
+            mask=info.get("ap_netmask", "255.255.255.0"),
+            lease=info.get("dhcp_lease_time", "10m"),
+        ),
+        f"dhcp-option=tag:{iface},3,{info['ap_ip']}",
+        f"dhcp-option=tag:{iface},6,{info['ap_ip']}",
+        "",
+    ]
+open(sys.argv[2], "w").write("\n".join(lines))
+print(f"  wrote {sys.argv[2]}")
+PY
+    rm -f /etc/dnsmasq.d/ssb-wlan0.conf \
+          /etc/dnsmasq.d/ssb-wlan1.conf \
+          /etc/dnsmasq.d/ssb-wifi-kiosk.conf
+}
 
-# ===== Configure dhcpcd (if used) =====
-DHCPCD_CONF="/etc/dhcpcd.conf"
-if [ -f "$DHCPCD_CONF" ]; then
-    echo "Configuring dhcpcd..."
-    
-    # Backup
-    cp ${DHCPCD_CONF} ${DHCPCD_CONF}.backup.$(date +%Y%m%d_%H%M%S) 2>/dev/null || true
-    
-    # Add wlan0 config if not exists
-    if ! grep -q "# SSB WiFi Kiosk - wlan0" ${DHCPCD_CONF} 2>/dev/null; then
-        cat >> ${DHCPCD_CONF} << EOF
+shift_subnets_if_needed() {
+    python3 - "$CONFIG_FILE" << 'PY'
+import ipaddress, json, subprocess, sys
 
-# SSB WiFi Kiosk - wlan0
-interface wlan0
-    static ip_address=${WLAN0_IP}/24
-    nohook wpa_supplicant
-EOF
-        echo -e "${GREEN}  dhcpcd: wlan0 configured${NC}"
+path = sys.argv[1]
+cfg = json.load(open(path))
+wan = cfg.get("wan_interface", "wlan0")
+result = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", wan], capture_output=True, text=True)
+wan_net = None
+for line in result.stdout.splitlines():
+    parts = line.split()
+    if "inet" in parts:
+        wan_net = ipaddress.ip_interface(parts[parts.index("inet") + 1]).network
+        break
+
+if wan_net is None:
+    print(f"  uplink {wan} has no address yet; keeping configured AP subnets")
+    sys.exit(0)
+
+candidates = [
+    ("192.168.4.1", "192.168.4.10", "192.168.4.100"),
+    ("192.168.5.1", "192.168.5.10", "192.168.5.100"),
+    ("192.168.50.1", "192.168.50.10", "192.168.50.100"),
+    ("192.168.51.1", "192.168.51.10", "192.168.51.100"),
+    ("10.42.0.1", "10.42.0.10", "10.42.0.100"),
+    ("10.42.1.1", "10.42.1.10", "10.42.1.100"),
+]
+chosen = []
+for gw, start, end in candidates:
+    net = ipaddress.ip_interface(gw + "/24").network
+    if net.overlaps(wan_net):
+        continue
+    if any(ipaddress.ip_interface(item[0] + "/24").network.overlaps(net) for item in chosen):
+        continue
+    chosen.append((gw, start, end))
+    if len(chosen) == 2:
+        break
+
+if len(chosen) < 2:
+    print(f"  ERROR: could not find two guest subnets clear of uplink {wan_net}", file=sys.stderr)
+    sys.exit(1)
+
+names = cfg.get("ap_interfaces", ["wlan1", "wlan2"])
+for iface, (gw, start, end) in zip(names, chosen):
+    info = cfg.setdefault("interfaces", {}).setdefault(iface, {})
+    info["ap_ip"] = gw
+    info["dhcp_range_start"] = start
+    info["dhcp_range_end"] = end
+    info["ap_netmask"] = "255.255.255.0"
+    print(f"  {iface}: {gw}/24 (uplink is {wan_net})")
+
+with open(path, "w") as fh:
+    json.dump(cfg, fh, indent=2)
+    fh.write("\n")
+PY
+}
+
+configure_uplink() {
+    if ! command -v nmcli >/dev/null 2>&1; then
+        echo -e "${RED}NetworkManager (nmcli) is required for the wlan0 uplink${NC}"
+        exit 1
     fi
-    
-    # Add wlan1 config if dual mode
-    if [ "$DUAL_MODE" = "True" ]; then
-        if ! grep -q "# SSB WiFi Kiosk - wlan1" ${DHCPCD_CONF} 2>/dev/null; then
-            cat >> ${DHCPCD_CONF} << EOF
 
-# SSB WiFi Kiosk - wlan1
-interface wlan1
-    static ip_address=${WLAN1_IP}/24
-    nohook wpa_supplicant
-EOF
-            echo -e "${GREEN}  dhcpcd: wlan1 configured${NC}"
+    local ssid psk country
+    ssid=$(python3 -c "import json; print(json.load(open('$CONFIG_FILE')).get('uplink', {}).get('ssid', ''))")
+    psk=$(python3 -c "import json; print(json.load(open('$CONFIG_FILE')).get('uplink', {}).get('psk', ''))")
+    country=$(python3 -c "import json; print(json.load(open('$CONFIG_FILE')).get('country_code', 'AR'))")
+
+    if [ -z "$ssid" ] || [ -z "$psk" ]; then
+        echo -e "${YELLOW}Uplink SSID or password is empty in $CONFIG_FILE${NC}"
+        echo "Set uplink.ssid and uplink.psk, then re-run this script."
+        return 1
+    fi
+
+    if nmcli -t -f NAME connection show | grep -qx "ssb-uplink"; then
+        nmcli connection modify ssb-uplink connection.interface-name wlan0 802-11-wireless.ssid "$ssid"
+    else
+        nmcli connection add type wifi ifname wlan0 con-name ssb-uplink ssid "$ssid"
+    fi
+
+    # A normal client. "shared" would start a second dnsmasq and its own NAT.
+    nmcli connection modify ssb-uplink \
+        802-11-wireless.mode infrastructure \
+        802-11-wireless.powersave 2 \
+        802-11-wireless.mac-address-randomization 0 \
+        802-11-wireless.cloned-mac-address permanent \
+        wifi-sec.key-mgmt wpa-psk \
+        wifi-sec.psk "$psk" \
+        ipv4.method auto \
+        ipv4.route-metric 50 \
+        ipv6.method auto \
+        connection.autoconnect yes \
+        connection.autoconnect-priority 100
+
+    nmcli connection modify ssb-uplink 802-11-wireless.country "$country" 2>/dev/null || true
+
+    echo -e "${BLUE}Bringing up uplink '$ssid' on wlan0${NC}"
+    nmcli connection up ssb-uplink || echo -e "${YELLOW}Uplink did not connect yet${NC}"
+}
+
+prefer_wifi_default_route() {
+    if ! command -v nmcli >/dev/null 2>&1; then
+        return 0
+    fi
+    local name type
+    while IFS=: read -r name type; do
+        if [ "$type" = "802-3-ethernet" ]; then
+            nmcli connection modify "$name" ipv4.route-metric 700 2>/dev/null || true
+            echo "  Ethernet '$name' route metric 700"
         fi
+    done < <(nmcli -t -f NAME,TYPE connection show)
+}
+
+if [ "$APPLY_AP_ONLY" = true ]; then
+    echo "Applying access-point addresses"
+    assign_ap_addresses
+    exit 0
+fi
+
+echo -e "${YELLOW}Configuring NetworkManager uplink on wlan0${NC}"
+configure_uplink || true
+
+echo "Waiting for wlan0 address..."
+for _ in $(seq 1 30); do
+    if ip -4 -o addr show dev wlan0 2>/dev/null | grep -q inet; then
+        break
     fi
+    sleep 1
+done
+
+echo "Checking guest subnets against the uplink"
+shift_subnets_if_needed
+
+echo "Writing dnsmasq config"
+mkdir -p /etc/dnsmasq.d
+write_dnsmasq
+
+echo "Assigning access-point addresses"
+assign_ap_addresses
+
+echo "Preferring wlan0 over Ethernet for the default route"
+prefer_wifi_default_route
+
+if ip link show wlan0 >/dev/null 2>&1; then
+    iw dev wlan0 set power_save off 2>/dev/null || true
 fi
 
-# ===== Verify configuration =====
 echo ""
-echo -e "${BLUE}Interface status:${NC}"
-ip -4 addr show wlan0 2>/dev/null | grep -E "(inet|state)" || echo "  wlan0: not configured"
-
-if [ "$DUAL_MODE" = "True" ]; then
-    ip -4 addr show wlan1 2>/dev/null | grep -E "(inet|state)" || echo "  wlan1: not configured"
-fi
-
-echo ""
-echo -e "${GREEN}╔═══════════════════════════════════════════════════════════╗"
-echo "║  Network setup complete                                   ║"
-echo "╚═══════════════════════════════════════════════════════════╝${NC}"
-echo ""
+echo -e "${BLUE}Addresses:${NC}"
+ip -4 addr show wlan0 2>/dev/null | awk '/inet / {print "  wlan0:", $2}' || true
+ip -4 addr show wlan1 2>/dev/null | awk '/inet / {print "  wlan1:", $2}' || true
+ip -4 addr show wlan2 2>/dev/null | awk '/inet / {print "  wlan2:", $2}' || true
+echo -e "${GREEN}Network setup complete${NC}"

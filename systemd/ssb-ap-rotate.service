@@ -1,8 +1,8 @@
 [Unit]
 Description=SSB WiFi Kiosk - AP Rotation Daemon
 Documentation=https://github.com/ssb-wifi-kiosk
-After=network.target hostapd.service dnsmasq.service
-Wants=hostapd.service dnsmasq.service
+After=network-online.target ssb-ap-addr.service ssb-firewall.service dnsmasq.service
+Wants=network-online.target ssb-ap-addr.service ssb-firewall.service dnsmasq.service
 Before=ssb-webserver.service ssb-sensehat.service
 
 [Service]

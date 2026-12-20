@@ -6,9 +6,9 @@
  *
  * Each quadrant can be customized independently:
  * - quadrant1: Top-left (brand/logo)
- * - quadrant2: Top-right (menu)
- * - quadrant3: Bottom-left (promotions)
- * - quadrant4: Bottom-right (QR code - auto-managed)
+ * - quadrant2: Top-right (rotating fries)
+ * - quadrant3: Bottom-left (rotating burgers)
+ * - quadrant4: Bottom-right (rotating drinks beside the QR)
  */
 
 const KIOSK_CONFIG = {
@@ -20,32 +20,71 @@ const KIOSK_CONFIG = {
     // backgroundColor: "linear-gradient(145deg, #ff6b00 0%, #ff8c00 100%)"
   },
 
-  // Quadrant 2: Menu area (top-right)
+  // Quadrant 2: Rotating fries (top-right)
   quadrant2: {
-    title: 'Menu del Dia',
-    items: [
-      'Smash Classic - $5.500',
-      'Smash Doble - $7.500',
-      'Smash Bacon - $8.000',
-      'Smash Veggie - $6.500',
-      'Papas Fritas - $2.500',
-      'Bebidas - $1.500',
+    rotateIntervalMs: 8000,
+    fries: [
+      {
+        name: 'Papas Fritas',
+        image: '/static/assets/Papas.png',
+      },
+      {
+        name: 'Papas Fritas con Cheddar y Bacon',
+        image: '/static/assets/Papas-CheddyBacon.png',
+      },
     ],
     // Optional: custom background
-    // backgroundColor: "linear-gradient(145deg, #2d2d2d 0%, #1a1a1a 100%)"
+    // backgroundColor: "#000000"
   },
 
-  // Quadrant 3: Promotions area (bottom-left)
+  // Quadrant 3: Rotating burgers (bottom-left)
   quadrant3: {
-    title: 'Promociones',
-    promos: [
-      { icon: '🍔', text: '2x1 los Martes!' },
-      { icon: '🍟', text: 'Combo + Bebida gratis' },
-      { icon: '🎉', text: 'Happy Hour 17-19hs' },
-      { icon: '💳', text: '10% OFF con MercadoPago' },
+    rotateIntervalMs: 8000,
+    burgers: [
+      {
+        name: 'Americana',
+        image: '/static/assets/Americana.png',
+        description:
+          'Pan de papa con doble carne smash, cada carne lleva 2 fetas de queso cheddar, tomate, lechuga y salsa thousand island.',
+      },
+      {
+        name: 'Bacon Jam',
+        image: '/static/assets/Bacon-Jam.png',
+        description:
+          'Pan de papa con doble carne smash, cada carne lleva 2 fetas de queso cheddar, bacon jam (reducción de panceta, cebolla, miel, azúcar, café) y salsa thousand island.',
+      },
+      {
+        name: 'Clásica',
+        image: '/static/assets/Clasica.png',
+        description:
+          'Pan de papa con doble carne smash, cada carne lleva 2 fetas de queso cheddar.',
+      },
+      {
+        name: 'Oklahoma',
+        image: '/static/assets/Oklahoma.png',
+        description:
+          'Pan de papa con doble carne smash, cada carne lleva 2 fetas de queso cheddar, cebolla grillada que se hace a la plancha junto con la carne.',
+      },
+      {
+        name: 'Palta',
+        image: '/static/assets/Palta.png',
+        description:
+          'Pan de papa con doble carne smash, cada carne lleva 2 fetas de queso cheddar, palta (palta con ajo y albahaca) y un huevo.',
+      },
     ],
     // Optional: custom background
-    // backgroundColor: "linear-gradient(145deg, #1e3a5f 0%, #0d1b2a 100%)"
+    // backgroundColor: "#000000"
+  },
+
+  // Quadrant 4: Rotating drinks beside the QR (bottom-right)
+  quadrant4: {
+    rotateIntervalMs: 8000,
+    drinks: [
+      { name: 'Agua', image: '/static/assets/agua.png', tightCrop: true },
+      { name: 'Coca-Cola', image: '/static/assets/coca.png' },
+      { name: 'Fanta', image: '/static/assets/fanta.png' },
+      { name: 'Sprite', image: '/static/assets/sprite.png' },
+    ],
   },
 
   // Optional: Custom CSS to inject

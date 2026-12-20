@@ -1,0 +1,17 @@
+[Unit]
+Description=SSB WiFi Kiosk - Assign access-point addresses
+Documentation=https://github.com/ssb-wifi-kiosk
+After=network-pre.target
+Before=dnsmasq.service ssb-firewall.service ssb-ap-rotate.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ssb-wifi-kiosk/scripts/setup-network.sh --apply-ap
+RemainAfterExit=yes
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ssb-ap-addr
+
+[Install]
+WantedBy=multi-user.target

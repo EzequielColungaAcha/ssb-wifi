@@ -183,9 +183,10 @@ def main():
     # Generate QR code
     if not generate_qr_code(ssid, password, output_path):
         sys.exit(1)
-    
-    # Update current.json (only if file doesn't exist or is very old)
-    if not CURRENT_JSON_PATH.exists():
+
+    # The rotation daemon owns credential files. A direct CLI call with no
+    # output path still drops a legacy current.json for manual testing.
+    if len(sys.argv) < 4 and not CURRENT_JSON_PATH.exists():
         update_current_json(ssid, password)
     
     print(f"WiFi QR code generated successfully!")

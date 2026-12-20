@@ -1,0 +1,25 @@
+#!/bin/bash
+# Prefer the onboard Wi-Fi uplink over Ethernet for the default route.
+# Client NAT masquerades only out wlan0, so a lower eth0 metric would
+# send guest traffic out the wrong interface.
+
+IFACE="$1"
+ACTION="$2"
+
+[ "$ACTION" = "up" ] || exit 0
+
+set_metric() {
+    local dev="$1"
+    local metric="$2"
+    local via
+    via=$(ip -4 route show default dev "$dev" 2>/dev/null | awk '{
+        for (i = 1; i <= NF; i++) if ($i == "via") { print $(i + 1); exit }
+    }')
+    [ -n "$via" ] || return 0
+    ip route replace default via "$via" dev "$dev" metric "$metric"
+}
+
+case "$IFACE" in
+    wlan0) set_metric wlan0 50 ;;
+    eth0) set_metric eth0 700 ;;
+esac

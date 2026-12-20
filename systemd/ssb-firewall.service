@@ -1,8 +1,9 @@
 [Unit]
 Description=SSB WiFi Kiosk - Firewall and NAT Setup
 Documentation=https://github.com/ssb-wifi-kiosk
-Before=hostapd.service dnsmasq.service ssb-ap-rotate.service
-After=network-pre.target
+Before=dnsmasq.service ssb-ap-rotate.service
+After=network-pre.target ssb-ap-addr.service
+Wants=ssb-ap-addr.service
 
 [Service]
 Type=oneshot
